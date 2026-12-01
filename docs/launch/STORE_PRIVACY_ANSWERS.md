@@ -15,6 +15,20 @@ und die korrekte Datenschutz-URL. Apple 1.4.1 mit Build 26 ist seit
 21. Oktober 2026, 18:15:25 CEST **WAITING_FOR_REVIEW**, Veröffentlichung
 **MANUAL**, Submission-ID `04ba9efd-76a8-423d-911f-e3abc54178a7`.
 
+**Offen für das nächste Update (Stand 1. Dezember 2026):** Mit dem Modul
+„Gewicht“ (Migration `20261201120000_weight_and_pause.sql`, `www/weight.jsx`)
+speichert die App freiwillig eingetragenes Körpergewicht. Vor dem Einreichen
+dieses Updates in beiden Stores ergänzen und den Readback festhalten:
+
+- Apple App Privacy: **Health & Fitness → Health** (Körpergewicht, selbst
+  eingetragen), Zweck App Functionality, Linked to the user: Yes, kein
+  Tracking. Kein HealthKit.
+- Google Play Data safety: **Health and fitness → Health info**, collected:
+  Yes, shared: No, **Optional**, Zweck App functionality.
+- Die Datenschutzerklärung (`site/datenschutz.html`, Abschnitt 2.13 und
+  Art. 9 DSGVO in Abschnitt 5) ist im selben Stand angepasst; sie muss vor
+  der App-Version live sein.
+
 **Werbefreier Start:** `app_release_settings.id = 1`, `ads_enabled = false`
 ist produktiv gesetzt. Der neue Launch-Quellstand startet dann weder UMP
 noch das Werbe-SDK und zeigt keine Anzeigen oder Einwilligungsdialoge.

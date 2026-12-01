@@ -54,21 +54,23 @@ function MuLegalFooter({ items, userId }) {
 function ChallengeSwitcherSheet({ open, onClose, profile, competitions, activeId, onSelect, onSetMain,
   onCreate, onJoin, onProfile, onSignOut, onSelectAll = null, allSelected = false }) {
   const [showArchived, setShowArchived] = React.useState(false);
-  const active = competitions.filter(c => !c.archived_at);
+  // Für mich deaktivierte (my_paused_at) stehen unter den laufenden, ganz unten.
+  const active = competitions.filter(c => !c.archived_at && !c.my_paused_at);
+  const paused = competitions.filter(c => !c.archived_at && c.my_paused_at);
   const archived = competitions.filter(c => c.archived_at);
   const row = (c) => {
     const isMain = profile.main_competition_id === c.id;
     return (
-      <div key={c.id} className={`mu-comp-row ${c.id === activeId && !allSelected ? 'active' : ''}`}>
+      <div key={c.id} className={`mu-comp-row ${c.id === activeId && !allSelected ? 'active' : ''}${c.my_paused_at ? ' is-paused' : ''}`}>
         <button className="mu-comp-main" onClick={() => onSelect(c.id)} aria-current={c.id === activeId && !allSelected ? 'true' : undefined}>
           <span className="mu-comp-emoji">{c.emoji}</span>
           <span className="mu-comp-text">
             <span className="mu-comp-name">{c.name}</span>
-            <span className="mu-comp-meta">{modeLabel(c.mode)}{c.my_role === 'owner' ? ` · ${tr('Ersteller')}` : ''}{c.archived_at ? ` · ${tr('archiviert')}` : ''}</span>
+            <span className="mu-comp-meta">{modeLabel(c.mode)}{c.my_role === 'owner' ? ` · ${tr('Ersteller')}` : ''}{c.archived_at ? ` · ${tr('archiviert')}` : c.my_paused_at ? ` · ${tr('für dich deaktiviert')}` : ''}</span>
           </span>
           {c.id === activeId && !allSelected && <span className="mu-comp-check">✓</span>}
         </button>
-        {!c.archived_at && (
+        {!c.archived_at && !c.my_paused_at && (
           <button className={`mu-comp-star ${isMain ? 'on' : ''}`}
             aria-label={isMain ? tr('Haupt-Challenge') : tr('Als Haupt-Challenge setzen')}
             onClick={() => onSetMain(isMain ? null : c.id)}>
@@ -106,6 +108,13 @@ function ChallengeSwitcherSheet({ open, onClose, profile, competitions, activeId
         {active.map(row)}
         {!active.length && <div className="subtitle">{tr('Noch keine aktive Challenge.')}</div>}
       </div>
+
+      {paused.length > 0 && (
+        <>
+          <div className="label" style={{ margin: '18px 0 8px' }}>{tr('Für dich deaktiviert')}</div>
+          <div className="mu-comp-list">{paused.map(row)}</div>
+        </>
+      )}
 
       <div className="btn-row" style={{ marginTop: 16 }}>
         <button className="btn" onClick={onCreate}>+ {tr('Neue Challenge')}</button>

@@ -1,4 +1,4 @@
-/* global React, ReactDOM, ExercisePicker, ExerciseInfo, PTExercises, useCelebration, PTData, PTDashboard, DashboardScreen, HomeOrderSheet, ChallengeQuickSheet, WeekFinale, finaleSeen, markFinaleSeen, PTStats, PTPeople, Icon, Sheet, Toast, HomeScreen, SetupSheet, LogSheet, TomHollandSheet, BringSallySheet, FeedScreen, HistoryScreen, EmojiPickerSheet, BackfillSheet, todayGreeting, useTweaks, TweaksPanel, TweakSection, TweakRadio, TweakColor, TweakToggle, WeekFixCard, buildSides, totalsBySide, uniqueMaxIndex, Avatar, PTOnboarding, PTHaptics, ObScreen, ObAuthFlow, ObProfile, ObStart, CreatePanel, JoinPanel, ObInviteLayer, ObGoalLayer, ObFirstLogLayer, ObCelebrate, ObPushPrimer, PTPush, ObStarterCard, ObInviteCard, ObWeekOne, ChallengeSwitcherSheet, CreateCompetitionSheet, JoinCompetitionSheet, ProfileSheet, tr, trn, obSetDemo, trc, PTi18n, PTBootCache, PTScope, PTWidget, PenaltyOverviewScreen, PenaltyOffNote, fmtAmount, compStatusLine, weekNumber */
+/* global React, ReactDOM, ExercisePicker, ExerciseInfo, PTExercises, useCelebration, PTData, PTDashboard, DashboardScreen, HomeOrderSheet, ChallengeQuickSheet, WeekFinale, finaleSeen, markFinaleSeen, PTStats, PTPeople, Icon, Sheet, Toast, HomeScreen, SetupSheet, LogSheet, TomHollandSheet, BringSallySheet, FeedScreen, HistoryScreen, EmojiPickerSheet, BackfillSheet, todayGreeting, useTweaks, TweaksPanel, TweakSection, TweakRadio, TweakColor, TweakToggle, WeekFixCard, buildSides, totalsBySide, uniqueMaxIndex, Avatar, PTOnboarding, PTHaptics, ObScreen, ObAuthFlow, ObProfile, ObStart, CreatePanel, JoinPanel, ObInviteLayer, ObGoalLayer, ObFirstLogLayer, ObCelebrate, ObPushPrimer, PTPush, ObStarterCard, ObInviteCard, ObWeekOne, ChallengeSwitcherSheet, CreateCompetitionSheet, JoinCompetitionSheet, ProfileSheet, tr, trn, obSetDemo, trc, PTi18n, PTBootCache, PTScope, PTWidget, PenaltyOverviewScreen, PenaltyOffNote, fmtAmount, compStatusLine, weekNumber, PTWeight, WeightStrip, WeightSheet, weightColorOf */
 const { useState, useEffect, useMemo, useCallback } = React;
 
 const SUPABASE_URL = "https://jczyyupxxqrdgbeifcwe.supabase.co";
@@ -229,8 +229,10 @@ function seedDashCelebrations(me, bundle) {
 // Daten fürs Dashboard „Heute“: alle laufenden Challenges, laufende und letzte
 // Woche (letzte für die Wochenabschluss-Feier). Startwert: Stand vom letzten
 // Öffnen (PTBootCache), Realtime lädt bei Änderungen neu.
+// Für mich deaktivierte Challenges (my_paused_at) gehören nicht dazu: Sie
+// tauchen auf „Heute“, im Feed „Alle“ und in den Feiern nicht auf.
 function useDashboardData(api, competitions, me) {
-  const live = useMemo(() => (competitions || []).filter(c => !c.archived_at && c.mode !== 'solo'), [competitions]);
+  const live = useMemo(() => (competitions || []).filter(c => !c.archived_at && c.mode !== 'solo' && !c.my_paused_at), [competitions]);
   const ids = live.map(c => c.id).join(',');
   const fromWeek = PTData.addDays(PTData.isoDate(PTData.mondayOf(new Date())), -7);
   const fromCache = (id) => {
@@ -259,6 +261,29 @@ function useDashboardData(api, competitions, me) {
   }, [api, ids, load]);
   const mine = state.me === me;
   return { live, bundle: mine ? state.bundle : null, fresh: mine && state.fresh, reload: load };
+}
+
+// Gewichte dieser Personen (body_weights, Modul „Gewicht“), live aktualisiert.
+// Ohne Personen (kein Modul an) wird nichts geladen.
+function useWeights(api, userIds) {
+  const key = userIds.join(',');
+  const [rows, setRows] = useState([]);
+  const load = useCallback(async () => {
+    if (!api?.listWeights || !key) { setRows([]); return; }
+    try { setRows(await api.listWeights(key.split(','))); }
+    catch (e) { console.warn('listWeights failed', e); }
+  }, [api, key]);
+  useEffect(() => {
+    load();
+    if (!api?.onWeightsChange || !key) return;
+    return api.onWeightsChange(key.split(','), load);
+  }, [api, key, load]);
+  // Eigener Eintrag sofort sichtbar (row null = heutigen gelöscht)
+  const apply = useCallback((me, day, row) => setRows(list => {
+    const rest = list.filter(r => !(r.user_id === me && r.day === day));
+    return row ? [...rest, row].sort((a, b) => a.day.localeCompare(b.day)) : rest;
+  }), []);
+  return { rows, reload: load, apply };
 }
 
 // ─── Hülle: Session, Profil, Challenge-Auswahl ──────────────────────────────
@@ -356,14 +381,16 @@ function App() {
 
   // Auswahl beim Start: Haupt-Challenge → zuletzt geöffnete → erste aktive.
   const pickActive = useCallback((p, list, current) => {
-    const usable = list.filter(c => !c.archived_at);
+    // Für mich deaktivierte Challenges nur, wenn es sonst keine gibt
+    const usable = list.filter(c => !c.archived_at && !c.my_paused_at);
+    const fallback = list.filter(c => !c.archived_at);
     const valid = (id) => id && list.some(c => c.id === id);
     if (valid(current)) return current;
     if (valid(p.main_competition_id) && usable.some(c => c.id === p.main_competition_id)) return p.main_competition_id;
     let last = null;
     try { last = localStorage.getItem(ACTIVE_KEY); } catch (e) {}
-    if (valid(last)) return last;
-    return usable[0]?.id || null;
+    if (valid(last) && usable.some(c => c.id === last)) return last;
+    return usable[0]?.id || fallback[0]?.id || null;
   }, []);
 
   // Onboarding-Stand: Gerät (localStorage) + Konto (profiles.onboarding, nur
@@ -435,6 +462,7 @@ function App() {
       setAccountError(null);
       setLoadedFor(userId);
       PTBootCache.write(userId, 'account', { profile: p, competitions: list });
+      return list;
     } catch (e) {
       console.error('loadAccount failed', e);
       setAccountError({ text: e.message || String(e), offline: e?.code === 'offline' });
@@ -587,6 +615,21 @@ function App() {
     } catch (e) { alert(e.message); }
   }
 
+  // Challenge für mich deaktivieren bzw. wieder mitmachen. Die Mitgliedschaft
+  // bleibt; deaktiviert rutscht sie ans Ende und fehlt auf „Heute“. War sie
+  // offen, geht es zur nächsten laufenden bzw. zu „Alle Challenges“.
+  async function setPaused(id, paused) {
+    try {
+      await api.setCompetitionPaused(id, paused);
+      const list = await loadAccount();
+      if (paused && id === activeId && list) {
+        const next = list.find(c => !c.archived_at && !c.my_paused_at && c.mode !== 'solo');
+        if (next) { setScope('all'); setActiveId(next.id); }
+      }
+      setToast(paused ? tr('Für dich deaktiviert – die Challenge steht jetzt ganz unten') : tr('Du machst wieder mit 💪'));
+    } catch (e) { alert(e.message); }
+  }
+
   // „Alle Challenges“ (Heute, Feed, Stats, Strafkonto) liest aus den Daten aller laufenden Challenges.
   const dash = useDashboardData(api, userId ? competitions : null, userId);
   const openCompetition = useCallback((id) => { setScope('one'); setActiveId(id); }, [setScope]);
@@ -692,6 +735,7 @@ function App() {
         onOpenProfile={() => setSheet('profile')}
         onProfileChanged={(p) => { PTPeople.set([p]); setProfile(p); }}
         onSetMain={setMain}
+        onSetPaused={setPaused}
         onSignOut={signOut}
         onCompetitionChanged={() => loadAccount()}
         onLeft={async () => { setActiveId(null); await loadAccount(null); setToast(trc('Meldung', 'Challenge verlassen')); }}
@@ -796,7 +840,7 @@ function markCelebrated(me, challengeIds) {
 function CompetitionApp({ api, competition: initialCompetition, profile, me, email, t, setTweak,
   competitions = [], dash = { live: [], bundle: null, reload: () => {} }, onOpenCompetition, scope = 'all', onScope,
   themePref, onSetThemePref, notificationsOn, onSetNotifications,
-  onOpenSwitcher, onOpenProfile, onProfileChanged, onSetMain, onSignOut, onCompetitionChanged, onLeft,
+  onOpenSwitcher, onOpenProfile, onProfileChanged, onSetMain, onSetPaused, onSignOut, onCompetitionChanged, onLeft,
   intro, onIntroDone, newcomer, obState = {}, onObPatch }) {
   const capi = useMemo(() => api.forCompetition(initialCompetition.id), [api, initialCompetition.id]);
   const kicksAllowed = React.useRef(profile?.kick_enabled !== false);
@@ -952,6 +996,43 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
 
   // ── Onboarding in der Challenge ──────────────────────────────────────────
   const activeMembers = useMemo(() => members.filter(m => !m.left_at), [members]);
+
+  // ── Gewicht (Modul pro Challenge, www/weight.jsx) ───────────────────────
+  // weightPeople: alle aus meinen Challenges mit Modul (für „Heute“ über alle),
+  // weightHere: nur diese Challenge (Heute und Stats einer Challenge).
+  const weightComps = useMemo(() => PTWeight.weightComps(competitions), [competitions]);
+  const weightPeople = useMemo(() => {
+    if (!weightComps.length) return [];
+    const own = members.map(m => ({ ...m, competition_id: competition.id }));
+    return PTWeight.peopleOf([...(dash.bundle?.members || []), ...own], weightComps, me);
+  }, [weightComps, dash.bundle, members, competition.id, me]);
+  const weightHere = useMemo(() => (competition.weight_enabled
+    ? PTWeight.peopleOf(members.map(m => ({ ...m, competition_id: competition.id })), [competition], me) : []),
+  [competition, members, me]);
+  const weightPeopleLive = useMemo(() => {
+    const live = weightComps.filter(c => !c.my_paused_at);
+    return live.length ? PTWeight.peopleOf(dash.bundle?.members || [], live, me) : [];
+  }, [weightComps, dash.bundle, me]);
+  const weights = useWeights(api, weightPeople.map(p => p.id));
+  const [weightOpen, setWeightOpen] = useState(false);
+  // Noch nicht gewogen und vormittags: Zeile oben, sonst ganz unten
+  const weightFirst = !weights.rows.some(r => r.user_id === me && r.day === today) && PTWeight.isMorning();
+  const homeWeight = !!competition.weight_enabled && !competition.my_paused_at;
+  const weightStrip = (people) => (
+    <WeightStrip me={me} rows={weights.rows} people={people} today={today} onOpen={() => setWeightOpen(true)} />
+  );
+  const weightColors = useMemo(() => weightColorOf(sides, weightHere), [sides, weightHere]);
+  // Verlauf ansehen: Stats der Challenge mit Gewicht (diese, sonst die
+  // Haupt-Challenge bzw. die erste laufende mit Modul).
+  const openWeightStats = useCallback(() => {
+    try { sessionStorage.setItem('pt_stats_view', 'challenge'); } catch (e) {}
+    const live = weightComps.filter(c => !c.my_paused_at);
+    const target = (!scopeAll && competition.weight_enabled) ? competition
+      : live.find(c => c.id === profile.main_competition_id) || live[0];
+    if (!target || target.id === competition.id) { onScope?.('one'); setTab('history'); return; }
+    try { sessionStorage.setItem(TAB_KEY, 'history'); } catch (e) {}
+    onOpenCompetition?.(target.id);
+  }, [weightComps, scopeAll, competition, profile.main_competition_id, onScope, onOpenCompetition]);
   const catTypeOf = useCallback((ch) => {
     const c = categories.find(x => x.id === ch.category_id);
     return (c?.kind || 'sports') === 'sports' && (c?.challenge_type || 'standard') === 'standard';
@@ -1528,7 +1609,9 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
         }
       }
       memberIdsRef.current = activeIds;
-      setCompetition(comp);
+      // Frische Challenge-Zeile; my_role, my_team, my_paused_at (aus der
+      // eigenen Mitgliedschaft) bleiben aus der Challenge-Liste.
+      setCompetition(c => ({ ...c, ...comp }));
       setMembers(mems);
       setCategories(cats);
       setAllChallenges(challs);
@@ -1826,7 +1909,9 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             onStartWorkout={dashOpenLog}
             onAddGoal={() => setSetupForChallenge({})}
             onSort={() => setHomeOrderOpen(true)}
-            restartPlan={restartPlan} onRestart={restartWeek} onRestartDismiss={dismissRestart} />
+            restartPlan={restartPlan} onRestart={restartWeek} onRestartDismiss={dismissRestart}
+            weightTop={PTWeight.stripVisible(competitions) && weightFirst ? weightStrip(weightPeopleLive) : null}
+            weightBottom={PTWeight.stripVisible(competitions) && !weightFirst ? weightStrip(weightPeopleLive) : null} />
         )}
         {multi && ((tab === 'home' && !showDashboard) || (!headerAll && (tab === 'feed' || tab === 'strafkonto'))) && (
           <button type="button" className="db-back" onClick={() => onScope?.('all')}>
@@ -1844,6 +1929,13 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             <button className="btn" onClick={retryLoad}>{tr('Erneut versuchen')}</button>
           </div>
         ) : (<>
+        {tab === 'home' && competition.my_paused_at && (
+          <div className="pz-banner" role="status">
+            <span>{tr('Du hast diese Challenge für dich deaktiviert. Sie steht ganz unten und taucht auf „Heute“ nicht auf.')}</span>
+            <button type="button" className="btn" onClick={() => onSetPaused?.(competition.id, false)}>{tr('Wieder mitmachen')}</button>
+          </div>
+        )}
+        {tab === 'home' && homeWeight && weightFirst && weightStrip(weightHere)}
         {tab === 'home' && starterVisible && (
           <ObStarterCard items={starterItems} daysLeft={PTOnboarding.weekProgress().daysLeft}
             midWeek={PTOnboarding.joinedMidWeek({ joinedAt: myMembership?.joined_at })}
@@ -1912,6 +2004,7 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             }
           }} />
         }
+        {tab === 'home' && homeWeight && !weightFirst && weightStrip(weightHere)}
 
         {tab === 'strafkonto' && penaltyView === 'all' &&
         <PenaltyOverviewScreen me={me} overview={penaltyOverview} error={penaltyData?.error}
@@ -1985,7 +2078,8 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             if (main && main.id !== competition.id) onOpenCompetition?.(main.id);
             else onScope?.('one');
           }}
-          onOpenSwitcher={onOpenSwitcher} />
+          onOpenSwitcher={onOpenSwitcher}
+          weight={{ rows: weights.rows, here: weightHere, colorOf: weightColors, today, onOpen: () => setWeightOpen(true) }} />
         }
 
         {tab === 'settings' &&
@@ -1999,6 +2093,7 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
           notificationsEnabled={notificationsOn} onSetNotifications={onSetNotifications}
           onProfile={onOpenProfile} onProfileChanged={onProfileChanged} onSetMain={onSetMain} onSignOut={onSignOut}
           onCompetitionChanged={() => { reload(); onCompetitionChanged?.(); }}
+          onSetPaused={onSetPaused}
           onLeft={onLeft}
           onToast={setToast} />
         }
@@ -2184,9 +2279,22 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             card={dashModel?.cards.find(x => x.c.id === quickCard.c.id) || quickCard}
             weekStart={weekStart} daysLeft={daysLeftNow}
             onClose={() => setQuickCard(null)}
-            onOpen={() => dashOpenChallenge(quickCard.c.id)} />
+            onOpen={() => dashOpenChallenge(quickCard.c.id)}
+            onPause={onSetPaused ? () => {
+              const c = quickCard.c;
+              if (!confirm(tr('„{name}“ für dich deaktivieren? Du bleibst Mitglied, die Challenge rutscht ganz nach unten und taucht auf „Heute“ nicht mehr auf. Du kannst jederzeit wieder mitmachen.', { name: c.name }))) return;
+              setQuickCard(null);
+              onSetPaused(c.id, true);
+            } : null} />
         )}
       </Sheet>
+
+      <WeightSheet open={weightOpen} onClose={() => setWeightOpen(false)} api={api} me={me}
+        rows={weights.rows} people={!scopeAll && competition.weight_enabled ? weightHere : weightPeopleLive.length ? weightPeopleLive : weightHere}
+        audience={weightComps} today={today}
+        onSaved={(row, opts) => (opts?.all ? weights.reload() : weights.apply(me, today, row))}
+        onToast={setToast}
+        onOpenStats={tab === 'history' ? null : openWeightStats} />
 
       <Sheet open={!!pickerForSet} onClose={() => setPickerForSet(null)}>
         <EmojiPickerSheet

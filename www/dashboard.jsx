@@ -551,8 +551,10 @@ function HomeOrderSheet({ comps, exercises, order, onChange, onClose }) {
   );
 }
 
+// weightTop / weightBottom: Gewichtszeile (weight.jsx), morgens vor dem
+// Wiegen oben, sonst ganz unten.
 function DashboardScreen({ me, model, weekStart, daysLeft, focusKey, onFocus, onOpenCard, onOpenChallenge, onQuickLog, onOpenLog, onStartWorkout, onAddGoal,
-  restartPlan = [], onRestart, onRestartDismiss, onSort }) {
+  restartPlan = [], onRestart, onRestartDismiss, onSort, weightTop = null, weightBottom = null }) {
   const { cards, exercises, ordered } = model;
   // Erledigte Kacheln ans Ende, damit Blau und Grün nicht durcheinander wechseln
   const items = React.useMemo(() => [...exercises.filter(ex => !ex.finished), ...exercises.filter(ex => ex.finished)]
@@ -593,6 +595,8 @@ function DashboardScreen({ me, model, weekStart, daysLeft, focusKey, onFocus, on
           ))}
         </div>
       </section>
+
+      {weightTop}
 
       {items.length > 0 ? (
         <FocusCarousel items={items} activeKey={active?.key} onActive={onFocus} label={tr('Übungen im Fokus')}
@@ -653,6 +657,8 @@ function DashboardScreen({ me, model, weekStart, daysLeft, focusKey, onFocus, on
           </ul>
         </section>
       )}
+
+      {weightBottom}
     </>
   );
 }
@@ -684,7 +690,8 @@ function ChallengeInsights({ sides, rows }) {
 }
 
 // ─── Schnellansicht einer Challenge ─────────────────────────────────────────
-function ChallengeQuickSheet({ card, weekStart, daysLeft, onOpen, onClose }) {
+// onPause: Challenge für mich deaktivieren (rutscht ans Ende, raus aus „Heute“).
+function ChallengeQuickSheet({ card, weekStart, daysLeft, onOpen, onClose, onPause = null }) {
   if (!card) return null;
   const { c, sides, rows, duel } = card;
   return (
@@ -706,6 +713,9 @@ function ChallengeQuickSheet({ card, weekStart, daysLeft, onOpen, onClose }) {
         <button className="btn btn-secondary" onClick={onClose}>{tr('Schließen')}</button>
         <button className="btn" onClick={onOpen}>{tr('Challenge öffnen')}</button>
       </div>
+      {onPause && (
+        <button type="button" className="btn-link db-quick-pause" onClick={onPause}>{tr('Für mich deaktivieren')}</button>
+      )}
     </div>
   );
 }

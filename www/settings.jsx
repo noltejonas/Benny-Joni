@@ -127,11 +127,11 @@ function SettingsRow({ icon, emoji, leading, title, subtitle, value, onClick, ch
   );
 }
 
-function SettingsSwitchRow({ icon, title, subtitle, checked, onChange, disabled }) {
+function SettingsSwitchRow({ icon, emoji, title, subtitle, checked, onChange, disabled }) {
   const id = React.useId();
   return (
     <label className={`st-row${disabled ? ' is-disabled' : ''}`} htmlFor={id}>
-      {icon && <SettingsTile icon={icon} />}
+      {(icon || emoji != null) && <SettingsTile icon={icon} emoji={emoji} />}
       <span className="st-row-text">
         <span className="st-row-title">{title}</span>
         {subtitle && <span className="st-row-sub">{subtitle}</span>}
@@ -167,7 +167,7 @@ function SettingsIconButton({ icon, label, onClick, tone, disabled }) {
 function SettingsScreen({ api, baseApi, competition, members = [], categories = [], me, profile, email,
   planSlots = [], rotationConfig = null, projectTags = [], toolTags = [],
   page = 'root', onNavigate, themePref, onSetThemePref, notificationsEnabled, onSetNotifications,
-  onProfile, onProfileChanged, onSetMain, onSignOut, onCompetitionChanged, onLeft, onToast }) {
+  onProfile, onProfileChanged, onSetMain, onSetPaused, onSignOut, onCompetitionChanged, onLeft, onToast }) {
   const [penaltyCfg, setPenaltyCfg] = useState(null);
   const [busyModule, setBusyModule] = useState(false);
   const [rankingAdmin, setRankingAdmin] = useState(false);
@@ -215,7 +215,7 @@ function SettingsScreen({ api, baseApi, competition, members = [], categories = 
 
   if (page === 'challenge') {
     return <SettingsChallengePage baseApi={baseApi} competition={competition} isOwner={isOwner} ownerName={ownerName}
-      onBack={back} onChanged={onCompetitionChanged} onLeft={onLeft} onToast={onToast} />;
+      onBack={back} onChanged={onCompetitionChanged} onLeft={onLeft} onSetPaused={onSetPaused} onToast={onToast} />;
   }
   if (page === 'members') {
     return <SettingsMembersPage baseApi={baseApi} competition={competition} members={active} me={me}
@@ -302,6 +302,12 @@ function SettingsScreen({ api, baseApi, competition, members = [], categories = 
           onClick={() => go('plan')} chevron />
         <SettingsRow icon="wallet" title={tr('Strafkonto')} subtitle={penaltySub} value={onOff(competition.penalties_enabled)}
           onClick={() => go('penalties')} chevron />
+        {'weight_enabled' in competition && (
+          <SettingsSwitchRow emoji="⚖️" title={tr('Gewicht')}
+            subtitle={tr('Jeden Morgen wiegen, alle in der Challenge sehen die Werte')}
+            checked={!!competition.weight_enabled} disabled={!isOwner || busyModule}
+            onChange={v => setModule('weight_enabled', v)} />
+        )}
       </SettingsGroup>
 
       <SettingsGroup title={tr('Rangliste')}>
@@ -679,7 +685,7 @@ function SettingsLanguagePage({ onBack }) {
 }
 
 // ─── Unterseite: Challenge ──────────────────────────────────────────────────
-function SettingsChallengePage({ baseApi, competition, isOwner, ownerName, onBack, onChanged, onLeft, onToast }) {
+function SettingsChallengePage({ baseApi, competition, isOwner, ownerName, onBack, onChanged, onLeft, onSetPaused, onToast }) {
   const [name, setName] = useState(competition.name);
   const [emoji, setEmoji] = useState(competition.emoji);
   const [pickingEmoji, setPickingEmoji] = useState(false);
@@ -711,6 +717,14 @@ function SettingsChallengePage({ baseApi, competition, isOwner, ownerName, onBac
   }
 
   const archived = !!competition.archived_at;
+  const paused = !!competition.my_paused_at;
+
+  async function togglePaused() {
+    if (!paused && !confirm(tr('„{name}“ für dich deaktivieren? Du bleibst Mitglied, die Challenge rutscht ganz nach unten und taucht auf „Heute“ nicht mehr auf. Du kannst jederzeit wieder mitmachen.', { name: competition.name }))) return;
+    setBusy(true);
+    try { await onSetPaused(competition.id, !paused); }
+    finally { setBusy(false); }
+  }
 
   return (
     <div className="st-screen">
@@ -739,6 +753,14 @@ function SettingsChallengePage({ baseApi, competition, isOwner, ownerName, onBac
         <SettingsRow title={tr('Start')} value={stDate(competition.start_date)} />
         <SettingsRow title={tr('Ende')} value={competition.end_date ? stDate(competition.end_date) : trc('Enddatum', 'Offen')} />
       </SettingsGroup>
+
+      {onSetPaused && !archived && (
+        <SettingsGroup footer={paused
+          ? tr('Für dich deaktiviert: Die Challenge steht ganz unten und taucht auf „Heute“ nicht auf. Deine Sätze zählen hier nur, wenn du sie direkt in dieser Challenge einträgst.')
+          : tr('Du bleibst Mitglied, alles bleibt erhalten. Die Challenge rutscht nur für dich ganz nach unten und taucht auf „Heute“ nicht mehr auf.')}>
+          <SettingsRow icon="eye" title={paused ? tr('Wieder mitmachen') : tr('Für mich deaktivieren')} disabled={busy} onClick={togglePaused} />
+        </SettingsGroup>
+      )}
 
       <SettingsGroup>
         {isOwner && (

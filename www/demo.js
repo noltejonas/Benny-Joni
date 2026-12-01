@@ -345,12 +345,39 @@
     return d;
   }
 
+  function seedWeights() {
+    const r = rng(7);
+    const today = isoDate(new Date());
+    const out = [];
+    for (const [uid, start, slope] of [['u-benny', 84.6, -0.07], ['u-jonas', 79.2, -0.03]]) {
+      for (let k = 42; k >= 1; k--) {
+        if (r() < 0.12) continue; // vergessen
+        const day = addDays(today, -k);
+        const kg = Math.round((start + slope * (42 - k) + (r() - 0.5) * 0.8) * 10) / 10;
+        out.push({ user_id: uid, day, kg, created_at: day + 'T06:4' + Math.floor(r() * 10) + ':00Z', updated_at: day + 'T06:45:00Z' });
+      }
+    }
+    // Jonas hat heute schon, Benny noch nicht
+    out.push({ user_id: 'u-jonas', day: today, kg: 77.9, created_at: today + 'T06:30:00Z', updated_at: today + 'T06:30:00Z' });
+    return out;
+  }
+
   // ── Store ──────────────────────────────────────────────────────────
   let db;
   try { db = JSON.parse(localStorage.getItem(DB_KEY) || 'null'); } catch (e) { db = null; }
   db = db ? upgrade(db) : seed();
   for (const p of db.profiles) if (typeof p.kick_enabled !== 'boolean') p.kick_enabled = true;
-  for (const competition of db.competitions) competition.work_enabled = false;
+  for (const competition of db.competitions) {
+    competition.work_enabled = false;
+    if (typeof competition.weight_enabled !== 'boolean') competition.weight_enabled = false;
+  }
+  // Gewicht (Migration weight_and_pause): Modul in „Benny vs Jonas“, morgens
+  // gewogen über die letzten sechs Wochen, mit Lücken wie im echten Leben.
+  if (!Array.isArray(db.body_weights)) {
+    db.body_weights = seedWeights();
+    const bj = db.competitions.find(c => c.id === 'c-bj');
+    if (bj) bj.weight_enabled = true;
+  }
   // Nach „Konto löschen“ nichts mehr zurückschreiben (Timer laufen bis zum Neuladen).
   let wiped = false;
   const save = () => { if (wiped) return; try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {} };
@@ -503,15 +530,66 @@
 
       async listMyCompetitions({ includeSolo = false } = {}) {
         const mine = db.members.filter(m => m.user_id === uid() && !m.left_at);
-        return later(mine.map(m => ({ ...db.competitions.find(c => c.id === m.competition_id), my_role: m.role, my_team: m.team }))
-          .filter(c => c.id && (includeSolo || c.mode !== 'solo')).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
+        return later(mine.map(m => ({ ...db.competitions.find(c => c.id === m.competition_id), my_role: m.role, my_team: m.team, my_paused_at: m.paused_at || null }))
+          .filter(c => c.id && (includeSolo || c.mode !== 'solo'))
+          .sort((a, b) => (!!a.my_paused_at - !!b.my_paused_at) || String(a.created_at).localeCompare(String(b.created_at))));
       },
       async getMembers(cid) { return later(membersOf(cid)); },
+      // Wie set_competition_paused: nur die eigene Mitgliedschaft, Haupt-Challenge weg.
+      async setCompetitionPaused(cid, paused) {
+        await later(null);
+        const m = db.members.find(x => x.competition_id === cid && x.user_id === uid() && !x.left_at);
+        if (!m) throw fail('forbidden');
+        m.paused_at = paused ? (m.paused_at || new Date().toISOString()) : null;
+        const p = db.profiles.find(x => x.id === uid());
+        if (paused && p?.main_competition_id === cid) p.main_competition_id = null;
+        save(); emitAll();
+        return m.paused_at;
+      },
+
+      // Gewicht: sichtbar wie sees_weight_of (selbst oder gemeinsame laufende
+      // Challenge mit Modul „Gewicht“).
+      async listWeights(userIds, fromDay = null) {
+        const ids = new Set(userIds || []);
+        const sees = (other) => other === uid() || db.members.some(a => a.user_id === uid() && !a.left_at
+          && db.competitions.some(c => c.id === a.competition_id && c.weight_enabled && !c.archived_at && c.mode !== 'solo')
+          && db.members.some(b => b.competition_id === a.competition_id && b.user_id === other && !b.left_at));
+        return later((db.body_weights || [])
+          .filter(w => ids.has(w.user_id) && (!fromDay || w.day >= fromDay) && sees(w.user_id))
+          .sort((a, b) => a.day.localeCompare(b.day) || a.user_id.localeCompare(b.user_id))
+          .map(w => ({ ...w, athlete: w.user_id })));
+      },
+      async saveWeight({ day, kg }) {
+        await later(null);
+        const value = Math.round(Number(kg) * 10) / 10;
+        if (!day || !(value >= 20 && value <= 400)) throw new Error(tr('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'));
+        db.body_weights = db.body_weights || [];
+        const now = new Date().toISOString();
+        let row = db.body_weights.find(w => w.user_id === uid() && w.day === day);
+        if (row) Object.assign(row, { kg: value, updated_at: now });
+        else { row = { user_id: uid(), day, kg: value, created_at: now, updated_at: now }; db.body_weights.push(row); }
+        save(); weightListeners.forEach(fn => setTimeout(fn, 0));
+        return clone({ ...row, athlete: row.user_id });
+      },
+      async deleteWeight(day) {
+        await later(null);
+        db.body_weights = (db.body_weights || []).filter(w => !(w.user_id === uid() && w.day === day));
+        save(); weightListeners.forEach(fn => setTimeout(fn, 0));
+      },
+      async deleteAllWeights() {
+        await later(null);
+        db.body_weights = (db.body_weights || []).filter(w => w.user_id !== uid());
+        save(); weightListeners.forEach(fn => setTimeout(fn, 0));
+      },
+      onWeightsChange(userIds, fn) {
+        weightListeners.add(fn);
+        return () => weightListeners.delete(fn);
+      },
       async createCompetition({ name, emoji, mode, rotation, penalties, startDate, endDate }) {
         await later(null);
         const start = startDate || isoDate(new Date());
         const c = { id: newId('c'), name, emoji, mode, invite_code: code6(), rotation_enabled: !!rotation, penalties_enabled: !!penalties,
-          work_enabled: false, start_date: start, end_date: endDate || null, archived_at: null,
+          work_enabled: false, weight_enabled: false, start_date: start, end_date: endDate || null, archived_at: null,
           created_by: uid(), created_at: new Date().toISOString() };
         db.competitions.push(c);
         db.members.push({ competition_id: c.id, user_id: uid(), role: 'owner', team: mode === '2v2' ? 'A' : null, joined_at: c.created_at, left_at: null });
@@ -940,10 +1018,11 @@
   function membersOf(cid) {
     return db.members.filter(m => m.competition_id === cid)
       .sort((a, b) => String(a.joined_at).localeCompare(String(b.joined_at)))
-      .map(m => ({ user_id: m.user_id, role: m.role, team: m.team, joined_at: m.joined_at, left_at: m.left_at, profile: profileOf(m.user_id) }));
+      .map(m => ({ user_id: m.user_id, role: m.role, team: m.team, joined_at: m.joined_at, left_at: m.left_at, paused_at: m.paused_at || null, profile: profileOf(m.user_id) }));
   }
 
   const compListeners = new Map();
+  const weightListeners = new Set();
   function emitAll() { for (const set of compListeners.values()) set.forEach(fn => setTimeout(fn, 0)); }
 
   function competitionAPI(cid, uid) {
@@ -1198,7 +1277,7 @@
   // ── Eine Woche vorspulen ─────────────────────────────────────────
   // Schiebt alle Datumswerte 7 Tage zurück: die laufende Woche wird zur Vorwoche
   // (z. B. für den Rückblick nach Woche 1).
-  const DATE_KEYS = ['created_at', 'start_date', 'end_date', 'archived_at', 'joined_at', 'left_at', 'week_start', 'paid_at'];
+  const DATE_KEYS = ['created_at', 'start_date', 'end_date', 'archived_at', 'joined_at', 'left_at', 'week_start', 'paid_at', 'day', 'paused_at'];
   function shiftValue(v, days) {
     if (typeof v !== 'string' || !v) return v;
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return addDays(v, days);
