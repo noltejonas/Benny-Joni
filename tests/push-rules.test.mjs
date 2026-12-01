@@ -342,6 +342,11 @@ test('daily: Obergrenze, fehlendes Token und Aktivität heute verhindern die Eri
   assert.deepEqual(R.planNudges(withWorkout), []);
 });
 
+test('daily: wer die Challenge für sich deaktiviert hat, bekommt keine Erinnerung', () => {
+  const p = base({ members: [member('c1', 'a', { paused_at: '2026-10-20T08:00:00Z' }), member('c1', 'b')] });
+  assert.deepEqual(R.planNudges(p), []);
+});
+
 test('daily: Workout-Sätze des Rivalen zählen nicht als Reps', () => {
   const p = base({ sets: [set('b', 'c1', 'g2', 204, '2026-10-21T10:00:00Z')] });
   assert.equal(R.planNudges(p)[0].alert.body, 'Ein Satz reicht, um vorzulegen.');

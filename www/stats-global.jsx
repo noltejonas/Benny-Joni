@@ -1,4 +1,4 @@
-/* global React, PTData, PTStats, PTPeople, Avatar, SideAvatar, Icon, ChartFullscreen, GapChart, RaceChart, ActivityHeatmap, sideFill, sideInk, sideName, buildSides, formatDuration, weekNumber, tr, trn, PTi18n */
+/* global React, PTData, PTStats, PTPeople, WeightStatsCard, Avatar, SideAvatar, Icon, ChartFullscreen, GapChart, RaceChart, ActivityHeatmap, sideFill, sideInk, sideName, buildSides, formatDuration, weekNumber, tr, trn, PTi18n */
 // Stats-Tab: Ich (alle Challenges) | Challenge | Duelle
 //
 // „Ich“ und „Challenge“ folgen dem gemeinsamen Filter (PTScope): „Alle
@@ -38,7 +38,7 @@ function fmtWeekRange(weekStart) {
 }
 
 function StatsTab({ api, me, profile, competition, sides, members, challenges: rawChallenges, categories: rawCategories, allSets: rawSets,
-  multi = false, scopeAll = false, onScopeAll, onPickChallenge, onOpenSwitcher }) {
+  multi = false, scopeAll = false, onScopeAll, onPickChallenge, onOpenSwitcher, weight = null }) {
   // Include cached competition props in the same release filter as fresh API data.
   const { challenges, categories, sets: allSets } = React.useMemo(() => PTData.sportsOnlyBundle({
     challenges: rawChallenges, categories: rawCategories, sets: rawSets,
@@ -104,6 +104,11 @@ function StatsTab({ api, me, profile, competition, sides, members, challenges: r
       {view === 'challenge' && (
         <ChallengeStats sides={sides} members={members} challenges={challenges} categories={categories} sets={allSets} />
       )}
+      {/* Gewicht (Modul der Challenge): unten, damit es nicht vor den Übungen steht */}
+      {view === 'challenge' && weight && competition.weight_enabled && weight.here.length > 0 && (
+        <WeightStatsCard rows={weight.rows} people={weight.here} colorOf={weight.colorOf} today={weight.today}
+          since={competition.start_date} onOpen={weight.onOpen} />
+      )}
       {view !== 'challenge' && !bundle && (
         error
           ? <div className="empty"><div className="title">{tr('Laden fehlgeschlagen')}</div><div>{error}</div>
@@ -111,6 +116,10 @@ function StatsTab({ api, me, profile, competition, sides, members, challenges: r
           : <div className="app-loader"><div className="app-loader-spinner" /><div className="app-loader-text">{tr('Lade Stats…')}</div></div>
       )}
       {view === 'me' && bundle && <AllTimeStats me={me} profile={profile} bundle={bundle} comps={comps} />}
+      {view === 'me' && bundle && weight && weight.rows.some(r => r.user_id === me) && (
+        <WeightStatsCard rows={weight.rows} people={[{ id: me, profile, isMe: true }]} colorOf={() => 'var(--side0)'}
+          today={weight.today} onOpen={weight.onOpen} />
+      )}
       {view === 'duel' && bundle && <DuelStats me={me} bundle={bundle} comps={comps} />}
     </>
   );

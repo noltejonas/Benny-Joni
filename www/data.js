@@ -338,6 +338,12 @@
     if (row && 'chosen_by_user' in row) row.chosen_by = row.chosen_by_user;
     return row;
   }
+  // numeric kommt als Text: kg als Zahl, athlete wie bei Sätzen.
+  function normWeight(row) {
+    if (!row) return row;
+    return { ...row, kg: Number(row.kg), athlete: row.user_id };
+  }
+
   function normPenalty(row) {
     withAthlete(row);
     if (row && 'paid_by_user' in row) row.paid_by = row.paid_by_user;
@@ -660,22 +666,70 @@
       // ── Challenges ───────────────────────────────────────────────────
       // Das Freie Training (mode 'solo') ist eine versteckte Challenge und
       // kommt nur mit includeSolo mit (Stats „Ich“).
+      // my_paused_at: „für mich deaktiviert“ (Spalte paused_at, Migration
+      // 20261201120000); solche Challenges stehen am Ende.
       async listMyCompetitions({ includeSolo = false } = {}) {
         const rows = check(await client.from('competition_members')
-          .select('role, team, joined_at, competition:competition_id(*)')
+          .select('*, competition:competition_id(*)')
           .eq('user_id', uid())
           .is('left_at', null));
         return (rows || [])
           .filter(r => r.competition && (includeSolo || r.competition.mode !== 'solo'))
-          .map(r => ({ ...r.competition, my_role: r.role, my_team: r.team }))
-          .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+          .map(r => ({ ...r.competition, my_role: r.role, my_team: r.team, my_paused_at: r.paused_at || null }))
+          .sort((a, b) => (!!a.my_paused_at - !!b.my_paused_at) || String(a.created_at).localeCompare(String(b.created_at)));
       },
       async getMembers(competitionId) {
         const rows = check(await client.from('competition_members')
-          .select('user_id, role, team, joined_at, left_at, profile:user_id(id, display_name, avatar_url, color)')
+          .select('*, profile:user_id(id, display_name, avatar_url, color)')
           .eq('competition_id', competitionId)
           .order('joined_at'));
         return rows || [];
+      },
+      // Challenge für mich deaktivieren (paused = true) bzw. wieder mitmachen.
+      async setCompetitionPaused(competitionId, paused) {
+        return check(await client.rpc('set_competition_paused', { p_competition: competitionId, p_paused: !!paused }));
+      },
+
+      // ── Gewicht (Tabelle body_weights, Migration 20261201120000) ─────
+      // Ein Wert pro Person und Tag. Sichtbar sind die eigenen und die von
+      // Leuten aus laufenden Challenges mit Modul „Gewicht“ (RLS). Ohne
+      // Migration: leere Liste, die App zeigt dann nichts.
+      async listWeights(userIds, fromDay = null) {
+        if (!userIds?.length) return [];
+        try {
+          return (await selectAll(() => {
+            let qb = client.from('body_weights').select('user_id, day, kg, created_at, updated_at')
+              .in('user_id', userIds);
+            if (fromDay) qb = qb.gte('day', fromDay);
+            return qb.order('day').order('user_id');
+          })).map(normWeight);
+        } catch (e) {
+          if (/body_weights/.test(e?.message || '')) return [];
+          throw e;
+        }
+      },
+      async saveWeight({ day, kg }) {
+        const value = Math.round(Number(kg) * 10) / 10;
+        if (!day || !(value >= 20 && value <= 400)) throw new Error(tr('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'));
+        return normWeight(check(await client.from('body_weights')
+          .upsert({ user_id: uid(), day, kg: value }, { onConflict: 'user_id,day' })
+          .select('user_id, day, kg, created_at, updated_at').single()));
+      },
+      async deleteWeight(day) {
+        check(await client.from('body_weights').delete().eq('user_id', uid()).eq('day', day));
+      },
+      // Widerruf der Einwilligung: alle eigenen Gewichtseinträge löschen.
+      async deleteAllWeights() {
+        check(await client.from('body_weights').delete().eq('user_id', uid()));
+      },
+      onWeightsChange(userIds, fn) {
+        if (!userIds?.length) return () => {};
+        let timer = null;
+        const ping = () => { clearTimeout(timer); timer = setTimeout(fn, 250); };
+        const channel = client.channel(`pt-weights-${Math.random().toString(36).slice(2, 8)}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'body_weights', filter: `user_id=in.(${userIds.join(',')})` }, ping)
+          .subscribe();
+        return () => { clearTimeout(timer); client.removeChannel(channel); };
       },
       async createCompetition({ name, emoji, mode, rotation, penalties, startDate, endDate }) {
         return check(await client.rpc('create_competition', {

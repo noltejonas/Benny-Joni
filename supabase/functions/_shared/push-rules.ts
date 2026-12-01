@@ -185,6 +185,7 @@ export interface MemberLike {
 
 export interface MemberRow extends MemberLike {
   competition_id: string;
+  paused_at?: string | null; // „für mich deaktiviert“: keine Erinnerung für diese Challenge
   joined_at?: string | null;
   display_name?: string | null;
   main_competition_id?: string | null;
@@ -682,7 +683,7 @@ export function planNudges(input: NudgeInput): NudgePlan[] {
     const people = sharePeople(c.mode, participantsFor(all, input.weekStart).length);
 
     for (const me of all) {
-      if (me.left_at || !tokens.has(me.user_id)) continue;
+      if (me.left_at || me.paused_at || !tokens.has(me.user_id)) continue;
       const key = pushKey(me.user_id, c.id);
       if (pushed.has(key)) continue;
       const base = { user_id: me.user_id, competition_id: c.id, main: me.main_competition_id === c.id, name: c.name };

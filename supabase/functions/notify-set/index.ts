@@ -51,6 +51,9 @@ interface Member {
   user_id: string;
   team: string | null;
   left_at: string | null;
+  // „Für mich deaktiviert“ (Migration 20261201120000): bekommt keine
+  // Challenge-Mitteilungen mehr, zählt aber weiter für seine Seite.
+  paused_at?: string | null;
   joined_at?: string | null;
   profile: { display_name: string; language?: string | null } | null;
 }
@@ -226,7 +229,7 @@ async function setContext(supabase: SupabaseClient, record: Record<string, unkno
   const [{ data: competition }, { data: members, error: memErr }, { data: goals }] = await Promise.all([
     supabase.from("competitions").select("id, name, emoji, mode, archived_at").eq("id", set.competition_id).maybeSingle(),
     supabase.from("competition_members")
-      .select("user_id, team, joined_at, left_at, profile:user_id(display_name, language)")
+      .select("*, profile:user_id(display_name, language)")
       .eq("competition_id", set.competition_id),
     supabase.from("weekly_challenges").select(goalCols)
       .eq("competition_id", set.competition_id).eq("week_start", goal.week_start),
@@ -289,7 +292,11 @@ function overtakeJob(ctx: SetContext): Outcome {
   const valueFor: Record<string, number> = {};
   const recipients: Recipient[] = [];
   for (const side of overtaken) {
-    for (const m of side.members) { valueFor[m.user_id] = side.value; recipients.push(recipientOf(m)); }
+    for (const m of side.members) {
+      if (m.paused_at) continue;
+      valueFor[m.user_id] = side.value;
+      recipients.push(recipientOf(m));
+    }
   }
   return {
     kind: PUSH_KIND.overtake,
@@ -333,7 +340,7 @@ function goalJob(ctx: SetContext): Outcome {
   });
   if (!completesAll(progress)) return ignored("not_complete");
 
-  const recipients = members.filter((m) => !m.left_at && m.user_id !== set.user_id).map(recipientOf);
+  const recipients = members.filter((m) => !m.left_at && !m.paused_at && m.user_id !== set.user_id).map(recipientOf);
   if (recipients.length === 0) return ignored("no_recipients");
   return {
     kind: PUSH_KIND.goal,
@@ -368,7 +375,7 @@ async function joinJob(supabase: SupabaseClient, record: Record<string, unknown>
   if (loaded instanceof Response) return loaded;
   const { competition, members } = loaded;
   const joiner = members.find((m) => m.user_id === row.user_id);
-  const recipients = members.filter((m) => !m.left_at && m.user_id !== row.user_id).map(recipientOf);
+  const recipients = members.filter((m) => !m.left_at && !m.paused_at && m.user_id !== row.user_id).map(recipientOf);
   if (recipients.length === 0) return ignored("no_recipients");
 
   return {
@@ -444,7 +451,7 @@ async function loadCompetition(
 ): Promise<{ competition: Competition; members: Member[] } | Response> {
   const fetchMembers = (profileCols: string) =>
     supabase.from("competition_members")
-      .select(`user_id, team, left_at, profile:user_id(${profileCols})`)
+      .select(`*, profile:user_id(${profileCols})`)
       .eq("competition_id", competitionId)
       .is("left_at", null);
   const [{ data: competition }, firstTry] = await Promise.all([

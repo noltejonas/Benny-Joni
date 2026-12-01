@@ -127,13 +127,15 @@ async function loadAndPlan(supabase: SupabaseClient, kind: NudgeKind, today: str
 
   // 2. Aktive Mitgliedschaften dieser Nutzer → laufende Challenges
   const memberships = await inChunks(tokenUsers, (ids) =>
-    fetchAll<{ competition_id: string }>((from, to) =>
-      supabase.from("competition_members").select("competition_id, user_id")
+    fetchAll<{ competition_id: string; paused_at?: string | null }>((from, to) =>
+      supabase.from("competition_members").select("*")
         .in("user_id", ids).is("left_at", null)
         .order("competition_id").order("user_id").range(from, to)
     )
   );
-  const competitions = (await inChunks(unique(memberships.map((m) => m.competition_id)), (ids) =>
+  // Für sich deaktivierte Challenges (paused_at) erinnern nicht
+  const active = memberships.filter((m) => !m.paused_at);
+  const competitions = (await inChunks(unique(active.map((m) => m.competition_id)), (ids) =>
     fetchAll<CompetitionRow>((from, to) =>
       supabase.from("competitions").select("id, name, emoji, mode, start_date, end_date, archived_at")
         .in("id", ids).is("archived_at", null)
@@ -167,10 +169,11 @@ async function loadAndPlan(supabase: SupabaseClient, kind: NudgeKind, today: str
         team: string | null;
         joined_at: string | null;
         left_at: string | null;
+        paused_at?: string | null;
         profile: { display_name: string | null; main_competition_id: string | null; language?: string | null } | null;
       }>((from, to) =>
         supabase.from("competition_members")
-          .select(`competition_id, user_id, team, joined_at, left_at, profile:user_id(${profileCols})`)
+          .select(`*, profile:user_id(${profileCols})`)
           .in("competition_id", ids)
           .order("competition_id").order("user_id").range(from, to)
       )
@@ -190,6 +193,7 @@ async function loadAndPlan(supabase: SupabaseClient, kind: NudgeKind, today: str
     team: m.team,
     joined_at: m.joined_at,
     left_at: m.left_at,
+    paused_at: m.paused_at ?? null,
     display_name: m.profile?.display_name ?? null,
     main_competition_id: m.profile?.main_competition_id ?? null,
     language: m.profile?.language ?? null,
