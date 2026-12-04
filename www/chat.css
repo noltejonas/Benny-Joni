@@ -35,7 +35,18 @@
   will-change: transform;
 }
 @keyframes chatIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; } }
+/* Unter dem Vollbild (Tastatur, Eingabe-Leiste von iOS, Safari-Leiste) soll
+   nicht die App durchscheinen: Fläche in Hintergrundfarbe nach unten verlängern. */
+.chat-screen::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 100%;
+  height: 100vh; background: var(--bg); pointer-events: none;
+}
 body.chat-open .toast { top: calc(var(--safe-top) + 76px); bottom: auto; }
+/* Solange der Chat offen ist, die App dahinter ausblenden: iOS verschiebt beim
+   Tippen die Seite und zeigt sonst zwischen Eingabe und Tastatur die App darunter
+   (Kopfzeile, Inhalt, Tab-Leiste). Toasts bleiben sichtbar. */
+body.chat-open .app > :not(.chat-screen):not(.toast),
+body.chat-open .pt-demo-badge { visibility: hidden; }
 
 .chat-head {
   display: flex; align-items: center; gap: 8px;
