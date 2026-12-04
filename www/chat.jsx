@@ -21,40 +21,57 @@ function chatHaptic() {
 // ─── Übersicht: ungelesen, stumm, live ──────────────────────────────────────
 // Lädt chat_overview() und hört auf neue Nachrichten aller Challenges. Jede
 // Zeile geht als Ereignis 'pt:chat-row' an ein offenes ChatScreen weiter.
-// missing: Migration noch nicht eingespielt → Chat ausblenden.
+// status: 'ok' (Knopf zeigen), 'missing' (Server kennt den Chat noch nicht:
+// Migration fehlt → ausblenden) oder 'unknown' (erste Antwort steht aus).
+// Der Knopf erscheint erst, wenn der Server den Chat bestätigt hat; danach
+// merkt sich das Gerät das (CHAT_OK_KEY), damit er beim nächsten Start sofort
+// da ist statt kurz zu fehlen. Fehlt der Chat, prüft die App bei jeder
+// Rückkehr in den Vordergrund und bei Netz-Rückkehr erneut.
+const CHAT_OK_KEY = 'pt:chat-ok';
+function chatOkCached() {
+  try { return localStorage.getItem(CHAT_OK_KEY) === '1'; } catch (e) { return false; }
+}
 function useChatOverview(api, ids) {
   const key = (ids || []).join(',');
   const [overview, setOverview] = React.useState([]);
-  const [missing, setMissing] = React.useState(false);
+  const [status, setStatus] = React.useState(() => (chatOkCached() ? 'ok' : 'unknown'));
   const refresh = React.useCallback(async () => {
-    if (!api?.chatOverview) { setMissing(true); return; }
+    if (!api?.chatOverview) { setStatus('missing'); return; }
     try {
       const ov = await api.chatOverview();
-      if (ov === null) setMissing(true);
-      else { setMissing(false); setOverview(ov); }
-    } catch (e) { /* offline: alten Stand behalten */ }
+      if (ov === null) {
+        setStatus('missing');
+        try { localStorage.removeItem(CHAT_OK_KEY); } catch (e) {}
+      } else {
+        setStatus('ok');
+        setOverview(ov);
+        try { localStorage.setItem(CHAT_OK_KEY, '1'); } catch (e) {}
+      }
+    } catch (e) { /* offline oder Serverfehler: letzten Stand behalten */ }
   }, [api]);
   React.useEffect(() => { refresh(); }, [refresh, key]);
+  // Rückkehr aus dem Hintergrund oder Netz wieder da: neu zählen (Realtime
+  // liefert Verpasstes nicht nach) bzw. erneut prüfen, ob es den Chat jetzt gibt.
   React.useEffect(() => {
-    if (missing || !api?.onChatChange || !key) return;
+    const onVis = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('online', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('online', refresh);
+    };
+  }, [refresh]);
+  React.useEffect(() => {
+    if (status !== 'ok' || !api?.onChatChange || !key) return;
     let timer = null;
     const off = api.onChatChange(key.split(','), (row) => {
       window.dispatchEvent(new CustomEvent('pt:chat-row', { detail: row }));
       clearTimeout(timer);
       timer = setTimeout(refresh, 400);
     });
-    // Realtime liefert nach dem Hintergrund nichts nach: beim Zurückkommen neu zählen.
-    const onVis = () => { if (document.visibilityState === 'visible') refresh(); };
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('online', refresh);
-    return () => {
-      clearTimeout(timer);
-      off();
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('online', refresh);
-    };
-  }, [api, key, missing, refresh]);
-  return { overview, missing, refresh };
+    return () => { clearTimeout(timer); off(); };
+  }, [api, key, status, refresh]);
+  return { overview, status, available: status === 'ok', refresh };
 }
 
 // ─── Knopf in der Kopfzeile ─────────────────────────────────────────────────
@@ -101,6 +118,8 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   useVisualViewport(rootRef);
 
   const [activeId, setActiveId] = React.useState(initialId || comps[0]?.id);
+  // Push-Tap auf eine andere Challenge, während der Chat offen ist: dorthin wechseln
+  React.useEffect(() => { if (initialId) setActiveId(initialId); }, [initialId]);
   const active = comps.find(c => c.id === activeId) || comps[0];
   const [byComp, setByComp] = React.useState({}); // cid → { list, more, loaded }
   const [members, setMembers] = React.useState({}); // cid → Mitglieder
@@ -108,8 +127,16 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   const [error, setError] = React.useState('');
   const [actionFor, setActionFor] = React.useState(null);
   const [newBelow, setNewBelow] = React.useState(0);
+  // Blockiert: Liste auf dem Gerät (Feed) plus die des Kontos (set_block, auch
+  // von einem anderen Gerät oder aus der Rangliste).
   const [blocked, setBlockedIds] = React.useState(() => PTFeed?.blockedIds?.() || []);
-  const isBlocked = React.useCallback((id) => blocked.includes(id), [blocked]);
+  const [accountBlocked, setAccountBlocked] = React.useState([]);
+  React.useEffect(() => {
+    let alive = true;
+    Promise.resolve(api.myBlocks?.()).then(rows => { if (alive) setAccountBlocked((rows || []).map(r => r.user_id)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [api]);
+  const isBlocked = React.useCallback((id) => blocked.includes(id) || accountBlocked.includes(id), [blocked, accountBlocked]);
   const draft = drafts[active?.id] || '';
   const state = byComp[active?.id] || { list: [], more: false, loaded: false };
   const ov = overview.find(o => o.competition_id === active?.id);
@@ -117,6 +144,20 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   React.useEffect(() => { setMuted(!!ov?.muted); }, [active?.id, ov?.muted]);
   const myRole = (members[active?.id] || []).find(m => m.user_id === me)?.role;
   const activeMembers = (members[active?.id] || []).filter(m => !m.left_at);
+
+  // Android: Zurück-Taste schließt erst das Menü, dann den Chat (statt die App)
+  const closeRef = React.useRef(null);
+  React.useEffect(() => {
+    let alive = true, handle = null;
+    (window.PTAppReady || Promise.resolve(null)).then(async (mod) => {
+      if (!mod?.App || !alive) return;
+      try {
+        handle = await mod.App.addListener('backButton', () => closeRef.current?.());
+        if (!alive) handle?.remove?.();
+      } catch (e) {}
+    });
+    return () => { alive = false; handle?.remove?.(); };
+  }, []);
 
   // Hintergrund nicht mitscrollen; Toasts oben statt hinter der Tastatur
   React.useEffect(() => {
@@ -126,6 +167,16 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     return () => { document.body.style.overflow = prev; document.body.classList.remove('chat-open'); };
   }, []);
 
+  // Stand jemand unten im Verlauf, bleibt er unten, wenn die Liste kleiner wird
+  // (Tastatur geht auf, Eingabe wird mehrzeilig).
+  const stickRef = React.useRef(true);
+  React.useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => { if (stickRef.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active?.id]);
   const nearBottom = () => {
     const el = listRef.current;
     return !el || el.scrollHeight - el.scrollTop - el.clientHeight < CHAT_NEAR_BOTTOM;
@@ -133,6 +184,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   const toBottom = (smooth = false) => {
     const el = listRef.current;
     if (!el) return;
+    stickRef.current = true;
     requestAnimationFrame(() => {
       el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     });
@@ -208,6 +260,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     if (active) markRead(active.id);
     onClose?.();
   };
+  closeRef.current = () => (actionFor ? setActionFor(null) : close());
 
   async function loadOlder() {
     const cid = active.id;
@@ -291,6 +344,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   async function toggleBlock(userId) {
     setActionFor(null);
     const on = !isBlocked(userId);
+    if (!on) setAccountBlocked(list => list.filter(id => id !== userId));
     const name = PTPeople.firstNameOf(userId);
     if (on && !confirm(tr('{name} blockieren? Ihr bekommt keine Mitteilungen mehr voneinander, und die Nachrichten von {name} werden eingeklappt.', { name }))) return;
     setBlockedIds(PTFeed?.setBlocked?.(userId, on) || []);
@@ -346,7 +400,10 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
         </div>
       )}
 
-      <div className="chat-list" ref={listRef} onScroll={() => { if (newBelow && nearBottom()) setNewBelow(0); }}>
+      <div className="chat-list" ref={listRef} onScroll={() => {
+        stickRef.current = nearBottom();
+        if (newBelow && stickRef.current) setNewBelow(0);
+      }}>
         <p className="chat-privacy">
           <Icon name="shield" size={14} />
           <span>{tr('Nur Mitglieder dieser Challenge lesen mit. Wer neu dazukommt, sieht Nachrichten ab dem Beitritt.')}</span>
@@ -422,7 +479,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
 
       <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea ref={inputRef} className="chat-input" rows={1} value={draft}
-          maxLength={PTChat.MAX_LEN + 50}
+          maxLength={PTChat.MAX_LEN * 2 + 50 /* UTF-16: Emojis zählen hier doppelt */}
           placeholder={tr('Nachricht an {name}', { name: active.name })}
           aria-label={tr('Nachricht schreiben')}
           onChange={(e) => {

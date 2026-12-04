@@ -896,7 +896,7 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
   }, [competitions]);
   const chatIds = useMemo(() => chatComps.map(c => c.id), [chatComps]);
   const chat = useChatOverview(api, chatIds);
-  const chatAvailable = !chat.missing && chatComps.length > 0;
+  const chatAvailable = chat.available && chatComps.length > 0;
   const chatUnread = PTChat.unreadTotal(chat.overview, chatIds);
   const [chatOpen, setChatOpen] = useState(null); // Challenge-ID oder null
   const openChat = () => setChatOpen(PTChat.pickCompetition({
