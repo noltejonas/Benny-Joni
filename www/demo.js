@@ -378,6 +378,30 @@
     const bj = db.competitions.find(c => c.id === 'c-bj');
     if (bj) bj.weight_enabled = true;
   }
+  // Chat (Migration challenge_chat): im Freundeskreis wird die nächste Woche
+  // geplant, zwei Nachrichten sind noch ungelesen; im Duell eine kurze Absprache.
+  if (!Array.isArray(db.chat_messages)) {
+    const at = (daysBack, hh, mm) => { const d = new Date(); d.setDate(d.getDate() - daysBack); d.setHours(hh, mm, 0, 0); return d.toISOString(); };
+    const today = new Date();
+    const early = today.getHours() < 9; // morgens früh: die „heutigen“ Nachrichten liegen sonst in der Zukunft
+    const msg = (cid, user, body, when) => ({ id: newSeedId('msg'), competition_id: cid, user_id: user, body, created_at: when, deleted_at: null, deleted_by: null });
+    let k = 0;
+    function newSeedId(p) { return `${p}-seed-${++k}`; }
+    db.chat_messages = [
+      msg('c-bj', 'u-jonas', tr('Morgen 7 Uhr laufen?'), at(2, 20, 14)),
+      msg('c-bj', 'u-benny', tr('Bin da. Wer zu spät kommt, macht 20 Burpees.'), at(2, 20, 21)),
+      msg('c-ffa', 'u-lea', tr('Welche Übungen nehmen wir nächste Woche?'), at(1, 18, 12)),
+      msg('c-ffa', 'u-tim', tr('Ich wäre für Klimmzüge und Kniebeugen 💪'), at(1, 18, 20)),
+      msg('c-ffa', 'u-benny', tr('Klimmzüge ja! Und Dips, die hatten wir lange nicht.'), at(1, 18, 31)),
+      msg('c-ffa', 'u-lea', tr('Deal: Klimmzüge, Kniebeugen, Dips. Ich trag’s Sonntag ein.'), early ? at(1, 21, 5) : at(0, 7, 45)),
+      msg('c-ffa', 'u-sara', tr('Bin dabei! 🔥'), early ? at(1, 21, 9) : at(0, 8, 2)),
+    ];
+    db.chat_reads = [
+      { competition_id: 'c-bj', user_id: 'u-benny', read_at: at(2, 20, 30), muted: false },
+      { competition_id: 'c-ffa', user_id: 'u-benny', read_at: at(1, 18, 32), muted: false },
+    ];
+  }
+  if (!Array.isArray(db.chat_reads)) db.chat_reads = [];
   // Nach „Konto löschen“ nichts mehr zurückschreiben (Timer laufen bis zum Neuladen).
   let wiped = false;
   const save = () => { if (wiped) return; try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {} };
@@ -584,6 +608,84 @@
       onWeightsChange(userIds, fn) {
         weightListeners.add(fn);
         return () => weightListeners.delete(fn);
+      },
+
+      // Chat wie Migration challenge_chat: nur aktive Mitglieder, erst ab Beitritt.
+      async chatOverview() {
+        const me = uid();
+        return later(db.members.filter(m => m.user_id === me && !m.left_at).flatMap(m => {
+          const c = db.competitions.find(x => x.id === m.competition_id);
+          if (!c || c.archived_at || c.mode === 'solo') return [];
+          const r = db.chat_reads.find(x => x.competition_id === c.id && x.user_id === me);
+          const since = r?.read_at || m.joined_at;
+          const visible = db.chat_messages.filter(x => x.competition_id === c.id && x.created_at >= m.joined_at);
+          const blocked = (u) => db.user_blocks.some(b => b.blocker === me && b.blocked === u);
+          return [{
+            competition_id: c.id,
+            unread: visible.filter(x => x.user_id !== me && !x.deleted_at && x.created_at > since && !blocked(x.user_id)).length,
+            last_at: visible.map(x => x.created_at).sort().pop() || null,
+            read_at: r?.read_at || null,
+            muted: !!r?.muted,
+          }];
+        }));
+      },
+      async listChat(cid, { before = null, limit = 50 } = {}) {
+        const m = chatMember(cid, uid());
+        if (!m) return later([]);
+        const rows = db.chat_messages
+          .filter(x => x.competition_id === cid && x.created_at >= m.joined_at && (!before || x.created_at < before))
+          .sort((a, b) => a.created_at.localeCompare(b.created_at));
+        return later(rows.slice(-limit));
+      },
+      async sendChat(cid, body) {
+        await later(null);
+        const me = uid();
+        const text = String(body ?? '').trim();
+        if (!text) throw new Error('empty_message');
+        if (text.length > 1000) throw new Error('message_too_long');
+        const c = db.competitions.find(x => x.id === cid);
+        if (!chatMember(cid, me) || !c || c.archived_at || c.mode === 'solo') throw new Error('forbidden');
+        const minuteAgo = new Date(Date.now() - 60000).toISOString();
+        if (db.chat_messages.filter(x => x.user_id === me && x.created_at > minuteAgo).length >= 20) throw new Error('rate_limited');
+        const row = { id: newId('msg'), competition_id: cid, user_id: me, body: text, created_at: new Date().toISOString(), deleted_at: null, deleted_by: null };
+        db.chat_messages.push(row);
+        save(); emitChat(row);
+        simulateChatReply(cid);
+        return clone(row);
+      },
+      async deleteChat(messageId) {
+        await later(null);
+        const me = uid();
+        const row = db.chat_messages.find(x => x.id === messageId);
+        if (!row) throw new Error('not_found');
+        const owner = db.members.some(m => m.competition_id === row.competition_id && m.user_id === me && m.role === 'owner' && !m.left_at);
+        if (row.user_id !== me && !owner) throw new Error('forbidden');
+        if (!row.deleted_at) Object.assign(row, { body: '', deleted_at: new Date().toISOString(), deleted_by: me });
+        save(); emitChat(row);
+        return clone(row);
+      },
+      async markChatRead(cid) {
+        const me = uid();
+        if (!chatMember(cid, me)) throw new Error('forbidden');
+        const at = new Date().toISOString();
+        const r = db.chat_reads.find(x => x.competition_id === cid && x.user_id === me);
+        if (r) r.read_at = at; else db.chat_reads.push({ competition_id: cid, user_id: me, read_at: at, muted: false });
+        save();
+        return local(at);
+      },
+      async setChatMuted(cid, muted) {
+        await later(null);
+        const me = uid();
+        if (!chatMember(cid, me)) throw new Error('forbidden');
+        const r = db.chat_reads.find(x => x.competition_id === cid && x.user_id === me);
+        if (r) r.muted = !!muted; else db.chat_reads.push({ competition_id: cid, user_id: me, read_at: new Date().toISOString(), muted: !!muted });
+        save();
+        return !!muted;
+      },
+      onChatChange(ids, fn) {
+        const entry = { ids: new Set(ids || []), fn };
+        chatListeners.add(entry);
+        return () => chatListeners.delete(entry);
       },
       async createCompetition({ name, emoji, mode, rotation, penalties, startDate, endDate }) {
         await later(null);
@@ -1023,6 +1125,30 @@
 
   const compListeners = new Map();
   const weightListeners = new Set();
+  const chatListeners = new Set();
+  const chatMember = (cid, userId) => db.members.find(m => m.competition_id === cid && m.user_id === userId && !m.left_at);
+  // Wie Realtime: nur an Leute, die die Nachricht lesen dürften (hier: die angemeldete Person).
+  function emitChat(row) {
+    const m = chatMember(row.competition_id, me());
+    if (!m || row.created_at < m.joined_at) return;
+    for (const l of chatListeners) if (l.ids.has(row.competition_id)) setTimeout(() => l.fn(clone(row)), 0);
+  }
+  // Nach eigener Nachricht antwortet manchmal jemand aus der Challenge (Demo-Live).
+  let chatReplyTimer = null;
+  function simulateChatReply(cid) {
+    try { if (localStorage.getItem(LIVE_KEY) === '0') return; } catch (e) {}
+    if (chatReplyTimer || Math.random() < 0.3) return;
+    const others = db.members.filter(m => m.competition_id === cid && !m.left_at && m.user_id !== me());
+    if (!others.length) return;
+    chatReplyTimer = setTimeout(() => {
+      chatReplyTimer = null;
+      const who = pick(others).user_id;
+      const body = pick([tr('Bin dabei! 🔥'), tr('Klingt gut 💪'), tr('Deal 👍'), tr('Haha, ok 😄'), tr('Ich trag’s nachher ein.')]);
+      const row = { id: newId('msg'), competition_id: cid, user_id: who, body, created_at: new Date().toISOString(), deleted_at: null, deleted_by: null };
+      db.chat_messages.push(row);
+      save(); emitChat(row);
+    }, 3500 + Math.random() * 4000);
+  }
   function emitAll() { for (const set of compListeners.values()) set.forEach(fn => setTimeout(fn, 0)); }
 
   function competitionAPI(cid, uid) {
@@ -1277,7 +1403,7 @@
   // ── Eine Woche vorspulen ─────────────────────────────────────────
   // Schiebt alle Datumswerte 7 Tage zurück: die laufende Woche wird zur Vorwoche
   // (z. B. für den Rückblick nach Woche 1).
-  const DATE_KEYS = ['created_at', 'start_date', 'end_date', 'archived_at', 'joined_at', 'left_at', 'week_start', 'paid_at', 'day', 'paused_at'];
+  const DATE_KEYS = ['created_at', 'start_date', 'end_date', 'archived_at', 'joined_at', 'left_at', 'week_start', 'paid_at', 'day', 'paused_at', 'read_at', 'deleted_at'];
   function shiftValue(v, days) {
     if (typeof v !== 'string' || !v) return v;
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return addDays(v, days);

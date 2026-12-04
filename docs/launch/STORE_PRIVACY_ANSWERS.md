@@ -29,6 +29,26 @@ dieses Updates in beiden Stores ergänzen und den Readback festhalten:
   Art. 9 DSGVO in Abschnitt 5) ist im selben Stand angepasst; sie muss vor
   der App-Version live sein.
 
+**Ebenfalls offen (Stand 4. Dezember 2026): Chat pro Challenge**
+(Migration `20261204120000_challenge_chat.sql`, `www/chat.jsx`). Text-
+Nachrichten zwischen den Mitgliedern einer Challenge, Zugang nur per
+Einladung, Melden/Blockieren/Löschen vorhanden. Vor dem Einreichen in beiden
+Stores ändern und den Readback festhalten:
+
+- Apple App Privacy: **User Content → Emails or Text Messages** (Chat-
+  Nachrichten mit Absender und Zeit), Zweck App Functionality, Linked to the
+  user: Yes, kein Tracking.
+- Apple Altersfreigabe: Fähigkeit **Nachrichten/Chat: Ja** (bisher Nein, siehe
+  „Funktionen im Altersfragebogen“ unten). Den gespeicherten Override 16+
+  danach kontrollieren.
+- Google Play Data safety: **Messages → Other in-app messages**, collected:
+  Yes, shared: No, **Optional**, Zweck App functionality.
+- Google Play IARC: neu ausfüllen; „Nutzer können miteinander kommunizieren“
+  jetzt Ja (Chat nur unter eingeladenen Mitgliedern, Melden/Blockieren,
+  Löschen durch Ersteller). Ergebnis festhalten.
+- Datenschutzerklärung: Abschnitt 2.14 (neu), 2.5, 2.9, 2.12, 3, 5 und 6 sind
+  angepasst; sie muss vor der App-Version live sein.
+
 **Werbefreier Start:** `app_release_settings.id = 1`, `ads_enabled = false`
 ist produktiv gesetzt. Der neue Launch-Quellstand startet dann weder UMP
 noch das Werbe-SDK und zeigt keine Anzeigen oder Einwilligungsdialoge.

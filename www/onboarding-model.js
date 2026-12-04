@@ -72,17 +72,21 @@
       case 'member': case 'user': case 'profile': return tr('Person');
       case 'photo': case 'avatar': return tr('Profilfoto');
       case 'challenge': return tr('Challenge');
+      case 'chat': return tr('Chat-Nachricht');
       default: return tr('Inhalt');
     }
   }
-  function reportText({ kind, setId, userId, challengeId, note } = {}) {
+  function reportText({ kind, setId, messageId, userId, challengeId, note } = {}) {
     const label = reportLabel(kind);
     const facts = [
       tr('Art: {label}', { label }),
       setId && tr('Satz-ID: {id}', { id: setId }),
+      messageId && tr('Nachrichten-ID: {id}', { id: messageId }),
       userId && tr('Nutzer-ID: {id}', { id: userId }),
       challengeId && tr('Challenge-ID: {id}', { id: challengeId }),
-      note && tr('Notiz: „{note}“', { note: String(note).slice(0, 300) }),
+      note && (kind === 'chat'
+        ? tr('Nachricht: „{text}“', { text: String(note).slice(0, 300) })
+        : tr('Notiz: „{note}“', { note: String(note).slice(0, 300) })),
       `App: ${APP_NAME}`,
     ].filter(Boolean);
     const body = [tr('Was ist passiert? Beschreib es kurz:'), '', '', '––––––––', ...facts].join('\n');

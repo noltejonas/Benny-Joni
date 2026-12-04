@@ -1,4 +1,4 @@
-/* global React, ReactDOM, ExercisePicker, ExerciseInfo, PTExercises, useCelebration, PTData, PTDashboard, DashboardScreen, HomeOrderSheet, ChallengeQuickSheet, WeekFinale, finaleSeen, markFinaleSeen, PTStats, PTPeople, Icon, Sheet, Toast, HomeScreen, SetupSheet, LogSheet, TomHollandSheet, BringSallySheet, FeedScreen, HistoryScreen, EmojiPickerSheet, BackfillSheet, todayGreeting, useTweaks, TweaksPanel, TweakSection, TweakRadio, TweakColor, TweakToggle, WeekFixCard, buildSides, totalsBySide, uniqueMaxIndex, Avatar, PTOnboarding, PTHaptics, ObScreen, ObAuthFlow, ObProfile, ObStart, CreatePanel, JoinPanel, ObInviteLayer, ObGoalLayer, ObFirstLogLayer, ObCelebrate, ObPushPrimer, PTPush, ObStarterCard, ObInviteCard, ObWeekOne, ChallengeSwitcherSheet, CreateCompetitionSheet, JoinCompetitionSheet, ProfileSheet, tr, trn, obSetDemo, trc, PTi18n, PTBootCache, PTScope, PTWidget, PenaltyOverviewScreen, PenaltyOffNote, fmtAmount, compStatusLine, weekNumber, PTWeight, WeightStrip, WeightSheet, weightColorOf */
+/* global React, ReactDOM, ExercisePicker, ExerciseInfo, PTExercises, useCelebration, PTData, PTDashboard, DashboardScreen, HomeOrderSheet, ChallengeQuickSheet, WeekFinale, finaleSeen, markFinaleSeen, PTStats, PTPeople, Icon, Sheet, Toast, HomeScreen, SetupSheet, LogSheet, TomHollandSheet, BringSallySheet, FeedScreen, HistoryScreen, EmojiPickerSheet, BackfillSheet, todayGreeting, useTweaks, TweaksPanel, TweakSection, TweakRadio, TweakColor, TweakToggle, WeekFixCard, buildSides, totalsBySide, uniqueMaxIndex, Avatar, PTOnboarding, PTHaptics, ObScreen, ObAuthFlow, ObProfile, ObStart, CreatePanel, JoinPanel, ObInviteLayer, ObGoalLayer, ObFirstLogLayer, ObCelebrate, ObPushPrimer, PTPush, ObStarterCard, ObInviteCard, ObWeekOne, ChallengeSwitcherSheet, CreateCompetitionSheet, JoinCompetitionSheet, ProfileSheet, tr, trn, obSetDemo, trc, PTi18n, PTBootCache, PTScope, PTWidget, PenaltyOverviewScreen, PenaltyOffNote, fmtAmount, compStatusLine, weekNumber, PTWeight, WeightStrip, WeightSheet, weightColorOf, PTChat, ChatButton, ChatScreen, useChatOverview */
 const { useState, useEffect, useMemo, useCallback } = React;
 
 const SUPABASE_URL = "https://jczyyupxxqrdgbeifcwe.supabase.co";
@@ -11,6 +11,7 @@ const INVITE_TTL = 7 * 86400000;
 const THEME_KEY = 'pt:theme2';
 const PUSH_KEY = 'pt:notifications';
 const TAB_KEY = 'pt:tab'; // zuletzt offener Tab (sessionStorage)
+const OPEN_CHAT_KEY = 'pt:open-chat'; // Push-Tap auf eine Chat-Nachricht: diese Challenge im Chat öffnen
 const RESUME_RELOAD_MS = 20000; // Rückkehr aus dem Hintergrund: ab 20 s neu laden
 const QUICK_LOG_LOCK_MS = 700; // Schnellsatz: Sperre gegen Doppeltipp
 
@@ -886,6 +887,35 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
   useEffect(() => {
     if (tab === 'strafkonto' && !showPenaltyTab) setTab('home');
   }, [tab, showPenaltyTab]);
+
+  // Chat pro Challenge (chat.jsx): alle laufenden außer „Freies Training“,
+  // deaktivierte ans Ende. Knopf oben rechts mit Zahl ungelesener Nachrichten.
+  const chatComps = useMemo(() => {
+    const list = (competitions || []).filter(c => !c.archived_at && c.mode !== 'solo');
+    return [...list.filter(c => !c.my_paused_at), ...list.filter(c => c.my_paused_at)];
+  }, [competitions]);
+  const chatIds = useMemo(() => chatComps.map(c => c.id), [chatComps]);
+  const chat = useChatOverview(api, chatIds);
+  const chatAvailable = !chat.missing && chatComps.length > 0;
+  const chatUnread = PTChat.unreadTotal(chat.overview, chatIds);
+  const [chatOpen, setChatOpen] = useState(null); // Challenge-ID oder null
+  const openChat = () => setChatOpen(PTChat.pickCompetition({
+    overview: chat.overview, ids: chatIds, current: competition.id,
+    mainId: profile.main_competition_id, scopeAll,
+  }));
+  // Push-Tap auf eine Chat-Nachricht (auch nach dem Wechsel der Challenge)
+  useEffect(() => {
+    const take = (id) => {
+      if (!id || id !== competition.id || !chatIds.includes(id)) return;
+      try { sessionStorage.removeItem(OPEN_CHAT_KEY); } catch (e) {}
+      setChatOpen(id);
+    };
+    try { take(sessionStorage.getItem(OPEN_CHAT_KEY)); } catch (e) {}
+    // Andere Challenge: die App wechselt dorthin, die neue Ansicht liest OPEN_CHAT_KEY beim Start.
+    const onNav = (e) => take(e.detail?.competitionId);
+    window.addEventListener('pt:nav-chat', onNav);
+    return () => window.removeEventListener('pt:nav-chat', onNav);
+  }, [chatIds.join(','), competition.id]);
   // Unterseite im Einstellungen-Tab ('root', 'challenge', 'members', 'plan', 'penalties', 'language').
   // Nach einem Sprachwechsel lädt die App neu und öffnet wieder die Sprachseite.
   const [settingsPage, setSettingsPage] = useState(() => {
@@ -1821,6 +1851,13 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             window.dispatchEvent(new CustomEvent('pt:nav-home'));
             return;
           }
+          // Chat-Nachricht: Challenge und deren Chat öffnen
+          if (data.kind === 'chat' && data.competition_id) {
+            try { sessionStorage.setItem(OPEN_CHAT_KEY, data.competition_id); } catch (e) {}
+            window.dispatchEvent(new CustomEvent('pt:open-competition', { detail: { competitionId: data.competition_id } }));
+            window.dispatchEvent(new CustomEvent('pt:nav-chat', { detail: { competitionId: data.competition_id } }));
+            return;
+          }
           // Rangliste-Pushes einschließlich Wochenabschluss öffnen die Rangliste.
           if (/^(rank_|month_|week_)/.test(data.kind || '')) {
             try { sessionStorage.setItem(TAB_KEY, 'ranking'); } catch (e) {}
@@ -1888,11 +1925,14 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
             <Icon name="chevron" size={20} strokeWidth={2.5} />
           </span>
         </button>
-        <button className={`avatar-btn${tab === 'settings' ? ' is-active' : ''}`}
-          onClick={() => tab === 'settings' ? setTab('home') : openSettings()}
-          aria-label={tr('Profil und Einstellungen')}>
-          <Avatar userId={me} profile={profile} size={44} />
-        </button>
+        <div className="app-header-actions">
+          {chatAvailable && <ChatButton unread={chatUnread} onClick={openChat} />}
+          <button className={`avatar-btn${tab === 'settings' ? ' is-active' : ''}`}
+            onClick={() => tab === 'settings' ? setTab('home') : openSettings()}
+            aria-label={tr('Profil und Einstellungen')}>
+            <Avatar userId={me} profile={profile} size={44} />
+          </button>
+        </div>
       </header>
 
       <main className="app-main">
@@ -2348,6 +2388,13 @@ function CompetitionApp({ api, competition: initialCompetition, profile, me, ema
         <ObPushPrimer competition={competition} busy={pushBusy}
           rival={activeMembers.filter(m => m.user_id !== me).map(m => m.profile?.display_name?.split(/\s+/)[0]).find(Boolean)}
           onAllow={allowPush} onLater={laterPush} />
+      )}
+
+      {chatOpen && chatAvailable && (
+        <ChatScreen api={api} me={me} comps={chatComps} initialId={chatOpen}
+          overview={chat.overview} onRefresh={chat.refresh}
+          onClose={() => { setChatOpen(null); chat.refresh(); }}
+          onToast={setToast} />
       )}
 
       <Toast message={toast} onDone={() => setToast('')} />

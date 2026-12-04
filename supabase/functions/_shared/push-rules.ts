@@ -34,6 +34,7 @@ export const PUSH_KIND = {
   reaction: "reaction",
   overtake: "overtake",
   goal: "goal",
+  chat: "chat",
 } as const;
 export type PushKind = typeof PUSH_KIND[keyof typeof PUSH_KIND];
 export type NudgeKind = "daily" | "last_call";
@@ -517,6 +518,66 @@ export function goalAlert(o: CompText & { name: string }): Alert {
     title: t.goalTitle(cleanText(o.name, 30, t.someone)),
     subtitle: compLine(o),
     body: t.goalBody,
+  };
+}
+
+// ── Chat ─────────────────────────────────────────────────────────────────────
+// Pro Empfänger und Challenge höchstens eine Chat-Mitteilung je 10-Minuten-
+// Fenster (push_log.ref): Wer gerade hin und her schreibt, löst beim anderen
+// nicht 20 Mitteilungen aus. Alles Weitere zeigt das Abzeichen in der App.
+export const CHAT_PUSH_WINDOW_MINUTES = 10;
+// Wer den Chat in den letzten 60 Sekunden gelesen hat, schaut gerade hinein
+// (die App markiert beim Öffnen, bei neuen Nachrichten und alle 30 s).
+export const CHAT_ACTIVE_SECONDS = 60;
+
+export function chatPushRef(at: Date | string | number = new Date()): string {
+  const ms = new Date(at).getTime();
+  return `chat:${Math.floor(ms / (CHAT_PUSH_WINDOW_MINUTES * 60000))}`;
+}
+
+export interface ChatMemberLike {
+  user_id: string;
+  left_at?: string | null;
+  paused_at?: string | null;
+}
+export interface ChatReadLike {
+  user_id: string;
+  read_at?: string | null;
+  muted?: boolean | null;
+}
+export interface BlockLike {
+  blocker: string;
+  blocked: string;
+}
+
+// Wer bekommt eine Mitteilung für eine neue Nachricht von senderId?
+// Aktive, nicht deaktivierte Mitglieder außer dem Absender; nicht stumm, nicht
+// gerade im Chat, keine Blockierung in irgendeine Richtung.
+export function chatRecipients<T extends ChatMemberLike>(
+  members: T[],
+  o: { senderId: string; reads?: ChatReadLike[]; blocks?: BlockLike[]; now?: Date },
+): T[] {
+  const now = (o.now ?? new Date()).getTime();
+  const reads = new Map((o.reads ?? []).map((r) => [r.user_id, r]));
+  const blocked = (u: string) => (o.blocks ?? []).some((b) =>
+    (b.blocker === u && b.blocked === o.senderId) || (b.blocker === o.senderId && b.blocked === u));
+  return members.filter((m) => {
+    if (m.user_id === o.senderId || m.left_at || m.paused_at) return false;
+    const r = reads.get(m.user_id);
+    if (r?.muted) return false;
+    if (r?.read_at && now - new Date(r.read_at).getTime() < CHAT_ACTIVE_SECONDS * 1000) return false;
+    return !blocked(m.user_id);
+  });
+}
+
+// Titel: Absender, Untertitel: Challenge, Text: die Nachricht (gekürzt).
+// Namen und Nachricht bleiben, wie sie sind; nur „Jemand“ ist übersetzt.
+export function chatAlert(o: CompText & { senderName: string; text: string }): Alert {
+  const t = textFor(o.lang);
+  return {
+    title: `💬 ${cleanText(o.senderName, 30, t.someone)}`,
+    subtitle: compLine(o),
+    body: cleanText(o.text, 180, "…"),
   };
 }
 

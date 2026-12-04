@@ -401,6 +401,15 @@
   // Supabase-Fehler (Text oder `code`) → Text in der App-Sprache, `code` bleibt erhalten.
   // Netzfehler bekommen `code = 'offline'`. Unbekannte Roh-Fehler landen in der
   // Konsole, die Person sieht einen allgemeinen Satz statt englischem Fachtext.
+  // Chat: Fehlertext des Servers (rate_limited, forbidden …) unverändert lassen,
+  // PTChat.errorText macht daraus einen Satz. Netzfehler bekommen code 'offline'.
+  function chatError(error) {
+    const msg = error?.message || String(error);
+    const e = new Error(msg);
+    e.code = /Failed to fetch|Load failed|NetworkError|Network request failed|fetch failed/i.test(msg) ? 'offline' : (error?.code || '');
+    return e;
+  }
+
   function friendlyError(error) {
     if (error?.friendly) return error;
     const msg = error?.message || String(error);
@@ -996,6 +1005,62 @@
       },
       async myBlocks() {
         return check(await client.rpc('my_blocks')) || [];
+      },
+
+      // ── Chat pro Challenge (Migration 20261204120000_challenge_chat.sql) ──
+      // Fehler bleiben roh (message/code), PTChat.errorText übersetzt sie; ohne
+      // Migration liefert chatOverview null und die App blendet den Chat aus.
+      async chatOverview() {
+        const { data, error } = await client.rpc('chat_overview');
+        if (error) {
+          if (window.PTChat?.isMissing(error)) return null;
+          throw chatError(error);
+        }
+        return data || [];
+      },
+      async listChat(competitionId, { before = null, limit = 50 } = {}) {
+        let qb = client.from('chat_messages')
+          .select('id, competition_id, user_id, body, created_at, deleted_at, deleted_by')
+          .eq('competition_id', competitionId)
+          .order('created_at', { ascending: false }).limit(limit);
+        if (before) qb = qb.lt('created_at', before);
+        const { data, error } = await qb;
+        if (error) throw chatError(error);
+        return (data || []).reverse();
+      },
+      async sendChat(competitionId, body) {
+        const { data, error } = await client.from('chat_messages')
+          .insert({ competition_id: competitionId, body })
+          .select('id, competition_id, user_id, body, created_at, deleted_at, deleted_by').single();
+        if (error) throw chatError(error);
+        return data;
+      },
+      async deleteChat(messageId) {
+        const { data, error } = await client.rpc('delete_chat_message', { p_id: messageId });
+        if (error) throw chatError(error);
+        return data;
+      },
+      async markChatRead(competitionId) {
+        const { data, error } = await client.rpc('mark_chat_read', { p_competition: competitionId });
+        if (error) throw chatError(error);
+        return data;
+      },
+      async setChatMuted(competitionId, muted) {
+        const { data, error } = await client.rpc('set_chat_muted', { p_competition: competitionId, p_muted: !!muted });
+        if (error) throw chatError(error);
+        return data;
+      },
+      // Neue und gelöschte Nachrichten der Challenges live. fn(row) bekommt die
+      // Zeile (RLS gilt auch für Realtime: nur, was man lesen darf).
+      onChatChange(competitionIds, fn) {
+        const ids = (competitionIds || []).filter(Boolean);
+        if (!ids.length) return () => {};
+        const filter = `competition_id=in.(${ids.join(',')})`;
+        const channel = client.channel(`pt-chat-${Math.random().toString(36).slice(2, 8)}`)
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter }, (p) => fn(p.new))
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_messages', filter }, (p) => fn(p.new))
+          .subscribe();
+        return () => { client.removeChannel(channel); };
       },
       async isRankingAdmin() {
         const { data, error } = await client.rpc('is_ranking_admin');
