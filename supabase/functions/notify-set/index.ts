@@ -4,6 +4,9 @@ import {
   type Alert,
   berlinDate,
   berlinWeekStart,
+  chatAlert,
+  chatPushRef,
+  chatRecipients,
   completesAll,
   expectedPeople,
   fairShareOf,
@@ -30,6 +33,8 @@ import {
 //                         Challenge, Rangliste (Trigger notify_set_after_insert)
 //   competition_members → „X ist dabei“ (Migration 20261024150000_push_events.sql)
 //   reactions           → Reaktion auf einen Satz (dieselbe Migration)
+//   chat_messages       → neue Chat-Nachricht an die anderen Mitglieder
+//                         (Migration 20261204120000_challenge_chat.sql)
 // Regeln (Ruhezeit, Obergrenzen, Texte) stehen in ../_shared/push-rules.ts.
 // Texte kommen in der Sprache der Empfänger (profiles.language, Migration
 // 20261021000000_profile_language.sql). Ohne Eintrag oder ohne Spalte: Deutsch.
@@ -107,6 +112,8 @@ interface PushJob {
   alert: (lang: PushLang, userId: string) => Alert;
   ref?: string | null;
   extra?: Record<string, unknown>;
+  // Mitteilungen mit gleicher thread-id stapelt iOS zusammen (Chat je Challenge).
+  threadId?: string;
 }
 
 type Outcome = PushJob | Response;
@@ -169,6 +176,7 @@ Deno.serve(async (req) => {
       return Response.json({ overtake, goal, rank });
     } else if (table === "competition_members") outcome = await joinJob(supabase, payload.record, dryRun);
     else if (table === "reactions") outcome = await reactionJob(supabase, payload.record, dryRun);
+    else if (table === "chat_messages") outcome = await chatJob(supabase, payload.record, dryRun);
     else return ignored("unknown_table");
   } catch (e) {
     return Response.json({ error: "lookup", detail: String((e as Error)?.message ?? e) }, { status: 500 });
@@ -445,6 +453,58 @@ async function reactionJob(supabase: SupabaseClient, record: Record<string, unkn
   };
 }
 
+// ── Chat: neue Nachricht an die anderen Mitglieder ───────────────────────────
+// Wer bekommt etwas: chatRecipients (stumm, gerade im Chat, blockiert,
+// deaktiviert fallen raus). Höchstens eine Chat-Mitteilung pro Empfänger und
+// Challenge je 10 Minuten (ref = Zeitfenster), Ruhezeit wie bei allen Pushes.
+async function chatJob(supabase: SupabaseClient, record: Record<string, unknown>, dryRun = false): Promise<Outcome> {
+  if (!isUuid(record.id)) return ignored("invalid_record");
+  const { data: msg, error } = await supabase
+    .from("chat_messages")
+    .select("id, competition_id, user_id, body, created_at, deleted_at")
+    .eq("id", record.id)
+    .maybeSingle();
+  if (error) return Response.json({ error: "chat", detail: error.message }, { status: 500 });
+  if (!msg || msg.deleted_at) return ignored("message_not_found");
+  if (!dryRun && !isFresh(msg.created_at)) return ignored("stale");
+
+  const loaded = await loadCompetition(supabase, msg.competition_id);
+  if (loaded instanceof Response) return loaded;
+  const { competition, members } = loaded;
+  if (competition.mode === "solo") return ignored("solo");
+  const sender = members.find((m) => m.user_id === msg.user_id && !m.left_at);
+  if (!sender) return ignored("not_member");
+  const others = members.filter((m) => m.user_id !== msg.user_id).map((m) => m.user_id);
+  if (others.length === 0) return ignored("no_recipients");
+
+  const [reads, blocks] = await Promise.all([
+    supabase.from("chat_reads").select("user_id, read_at, muted").eq("competition_id", competition.id).in("user_id", others),
+    supabase.from("user_blocks").select("blocker, blocked").or(`blocker.eq.${msg.user_id},blocked.eq.${msg.user_id}`),
+  ]);
+  if (reads.error) return Response.json({ error: "chat_reads", detail: reads.error.message }, { status: 500 });
+  if (blocks.error) return Response.json({ error: "blocks", detail: blocks.error.message }, { status: 500 });
+  const recipients = chatRecipients(members, { senderId: msg.user_id, reads: reads.data ?? [], blocks: blocks.data ?? [] })
+    .map(recipientOf);
+  if (recipients.length === 0) return ignored("no_recipients");
+
+  return {
+    kind: PUSH_KIND.chat,
+    competition,
+    recipients,
+    ref: chatPushRef(msg.created_at),
+    threadId: `chat-${competition.id}`,
+    alert: (lang) =>
+      chatAlert({
+        lang,
+        senderName: sender.profile?.display_name ?? "",
+        text: msg.body,
+        compName: competition.name,
+        compEmoji: competition.emoji,
+      }),
+    extra: { message_id: msg.id },
+  };
+}
+
 async function loadCompetition(
   supabase: SupabaseClient,
   competitionId: string,
@@ -499,7 +559,7 @@ async function deliver(supabase: SupabaseClient, job: PushJob) {
 
     jwt ??= await buildApnsJwt({ keyId: APNS.keyId, teamId: APNS.teamId, privateKeyPem: APNS.privateKeyPem });
     const r = await sendToDevices(APNS, jwt, iosTokens, {
-      aps: { alert: job.alert(lang, userId), sound: "default" },
+      aps: { alert: job.alert(lang, userId), sound: "default", ...(job.threadId ? { "thread-id": job.threadId } : {}) },
       kind: job.kind,
       competition_id: job.competition.id,
       ...job.extra,

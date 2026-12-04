@@ -179,6 +179,31 @@ test('Texte: Rivale wie im Vorab-Bildschirm, Erinnerungen kurz', () => {
   assert.equal(R.joinList(['a', 'b', 'c']), 'a, b und c');
 });
 
+test('Chat: Text, Fenster, Empfänger', () => {
+  assert.deepEqual(R.chatAlert({ senderName: 'Joni', text: 'Nächste Woche\n Klimmzüge?', compName: 'Büro-Battle', compEmoji: '💪' }), {
+    title: '💬 Joni', subtitle: '💪 Büro-Battle', body: 'Nächste Woche Klimmzüge?',
+  });
+  assert.equal(R.chatAlert({ senderName: '', text: 'x', compName: 'X', lang: 'en' }).title, '💬 Someone');
+  assert.equal(Array.from(R.chatAlert({ senderName: 'A', text: 'a'.repeat(400), compName: 'X' }).body).length, 180);
+  // 10-Minuten-Fenster
+  assert.equal(R.chatPushRef('2026-12-04T12:00:00Z'), R.chatPushRef('2026-12-04T12:09:59Z'));
+  assert.notEqual(R.chatPushRef('2026-12-04T12:09:59Z'), R.chatPushRef('2026-12-04T12:10:00Z'));
+  const now = new Date('2026-12-04T12:00:00Z');
+  const members = [
+    { user_id: 'me' }, { user_id: 'a' }, { user_id: 'left', left_at: '2026-11-01' }, { user_id: 'paused', paused_at: '2026-11-01' },
+    { user_id: 'muted' }, { user_id: 'reading' }, { user_id: 'readOld' }, { user_id: 'blocksMe' }, { user_id: 'iBlock' },
+  ];
+  const got = R.chatRecipients(members, {
+    senderId: 'me', now,
+    reads: [
+      { user_id: 'muted', muted: true }, { user_id: 'reading', read_at: '2026-12-04T11:59:30Z' },
+      { user_id: 'readOld', read_at: '2026-12-04T11:58:00Z' },
+    ],
+    blocks: [{ blocker: 'blocksMe', blocked: 'me' }, { blocker: 'me', blocked: 'iBlock' }],
+  }).map((m) => m.user_id);
+  assert.deepEqual(got, ['a', 'readOld']);
+});
+
 test('pushLang: Sprache aus profiles.language, sonst Deutsch', () => {
   assert.equal(R.pushLang('en'), 'en');
   assert.equal(R.pushLang(' EN '), 'en');
