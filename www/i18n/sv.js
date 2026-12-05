@@ -1574,5 +1574,6 @@ PTi18n.add('sv', {
   "Schreib erst etwas.": "Skriv något först.",
   "Du bist nicht mehr in dieser Challenge.": "Du är inte längre med i den här utmaningen.",
   "Keine Verbindung. Die Nachricht wurde nicht gesendet.": "Ingen anslutning. Meddelandet skickades inte.",
-  "Nachricht konnte nicht gesendet werden.": "Meddelandet kunde inte skickas."
+  "Nachricht konnte nicht gesendet werden.": "Meddelandet kunde inte skickas.",
+  "Zu den neuesten Nachrichten": "Till de senaste meddelandena"
 });

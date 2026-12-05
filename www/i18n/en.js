@@ -1463,5 +1463,6 @@ PTi18n.add('en', {
   'Schreib erst etwas.': 'Write something first.',
   'Du bist nicht mehr in dieser Challenge.': 'You’re no longer in this challenge.',
   'Keine Verbindung. Die Nachricht wurde nicht gesendet.': 'No connection. The message wasn’t sent.',
-  'Nachricht konnte nicht gesendet werden.': 'Couldn’t send the message.'
+  'Nachricht konnte nicht gesendet werden.': 'Couldn’t send the message.',
+  'Zu den neuesten Nachrichten': 'Jump to latest messages'
 });
