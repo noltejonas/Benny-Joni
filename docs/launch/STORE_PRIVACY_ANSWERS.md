@@ -15,39 +15,35 @@ und die korrekte Datenschutz-URL. Apple 1.4.1 mit Build 26 ist seit
 21. Oktober 2026, 18:15:25 CEST **WAITING_FOR_REVIEW**, Veröffentlichung
 **MANUAL**, Submission-ID `04ba9efd-76a8-423d-911f-e3abc54178a7`.
 
-**Offen für das nächste Update (Stand 1. Dezember 2026):** Mit dem Modul
-„Gewicht“ (Migration `20261201120000_weight_and_pause.sql`, `www/weight.jsx`)
-speichert die App freiwillig eingetragenes Körpergewicht. Vor dem Einreichen
-dieses Updates in beiden Stores ergänzen und den Readback festhalten:
+**Erledigt mit 1.7.0 (5. Dezember 2026): Gewicht und Chat pro Challenge.**
+Das Modul „Gewicht“ (Migration `20261201120000_weight_and_pause.sql`,
+`www/weight.jsx`) speichert freiwillig eingetragenes Körpergewicht; der Chat
+(Migration `20261204120000_challenge_chat.sql`, `www/chat.jsx`) überträgt
+Text-Nachrichten zwischen den Mitgliedern einer Challenge, Zugang nur per
+Einladung, Melden/Blockieren/Löschen vorhanden. Vor dem Einreichen von 1.7.0
+in beiden Stores gesetzt, Readback vom 5. Dezember 2026:
 
-- Apple App Privacy: **Health & Fitness → Health** (Körpergewicht, selbst
-  eingetragen), Zweck App Functionality, Linked to the user: Yes, kein
-  Tracking. Kein HealthKit.
-- Google Play Data safety: **Health and fitness → Health info**, collected:
-  Yes, shared: No, **Optional**, Zweck App functionality.
-- Die Datenschutzerklärung (`site/datenschutz.html`, Abschnitt 2.13 und
-  Art. 9 DSGVO in Abschnitt 5) ist im selben Stand angepasst; sie muss vor
-  der App-Version live sein.
-
-**Ebenfalls offen (Stand 4. Dezember 2026): Chat pro Challenge**
-(Migration `20261204120000_challenge_chat.sql`, `www/chat.jsx`). Text-
-Nachrichten zwischen den Mitgliedern einer Challenge, Zugang nur per
-Einladung, Melden/Blockieren/Löschen vorhanden. Vor dem Einreichen in beiden
-Stores ändern und den Readback festhalten:
-
-- Apple App Privacy: **User Content → Emails or Text Messages** (Chat-
-  Nachrichten mit Absender und Zeit), Zweck App Functionality, Linked to the
-  user: Yes, kein Tracking.
-- Apple Altersfreigabe: Fähigkeit **Nachrichten/Chat: Ja** (bisher Nein, siehe
-  „Funktionen im Altersfragebogen“ unten). Den gespeicherten Override 16+
-  danach kontrollieren.
-- Google Play Data safety: **Messages → Other in-app messages**, collected:
-  Yes, shared: No, **Optional**, Zweck App functionality.
-- Google Play IARC: neu ausfüllen; „Nutzer können miteinander kommunizieren“
-  jetzt Ja (Chat nur unter eingeladenen Mitgliedern, Melden/Blockieren,
-  Löschen durch Ersteller). Ergebnis festhalten.
-- Datenschutzerklärung: Abschnitt 2.14 (neu), 2.5, 2.9, 2.12, 3, 5 und 6 sind
-  angepasst; sie muss vor der App-Version live sein.
+- Apple App Privacy, veröffentlicht: **Gesundheit und Fitness → Gesundheit**
+  (Körpergewicht, selbst eingetragen, kein HealthKit) und **Benutzerinhalte →
+  E-Mails oder Textnachrichten** (Chat-Nachrichten mit Absender und Zeit),
+  jeweils Zweck App-Funktionalität, mit der Identität verknüpft, kein
+  Tracking. Die Seite listet jetzt 17 Datentypen, ohne offene Einrichtung.
+- Apple Altersfreigabe: **Nachrichten/Chat: Ja** (`messagingAndChat` true);
+  der Override bleibt **16+**.
+- Google Play Data safety, gespeichert: **Gesundheit und Fitness →
+  Gesundheitsdaten** und **Nachrichten → Andere In-App-Mitteilungen**, jeweils
+  erhoben, nicht geteilt, nicht nur sitzungsspezifisch, **optional**. Zweck
+  Gesundheitsdaten: Funktionen der App. Zweck Nachrichten: Funktionen der App
+  sowie Betrugsprävention, Sicherheit und Compliance (Meldungen werden
+  geprüft). Die Store-Vorschau zeigt beide Typen unter „Erfasste Daten“.
+- Google Play IARC, neu eingereicht: Kommunikation per Text/Bild **Ja**,
+  nutzergenerierte Inhalte primär Ja, Blockieren Ja, Melden Ja,
+  Chatmoderation Nein, Interaktion auf eingeladene Freunde beschränkbar Ja;
+  sonst alles Nein wie bisher. Ergebnis: USK 12, ESRB ab 13, PEGI
+  Elternaufsicht, IARC Generic 12+, jeweils mit interaktivem Element
+  „Chats“. Die Zielgruppe bleibt 16+.
+- Datenschutzerklärung (Abschnitte 2.13 und 2.14 neu, Art. 9 DSGVO in
+  Abschnitt 5) und Nutzungsbedingungen waren vor der Einreichung live.
 
 **Werbefreier Start:** `app_release_settings.id = 1`, `ads_enabled = false`
 ist produktiv gesetzt. Der neue Launch-Quellstand startet dann weder UMP
@@ -78,7 +74,7 @@ Die Console bestätigte die folgenden Eingaben mit „Saved“:
 | Produktionsländer | Ausschließlich Deutschland, Österreich und Schweiz; UI-Readback „Ausgerichtet (3)“. Produktion 2 ist zur Prüfung gesendet, Review läuft. Managed Publishing aktiviert; kein öffentlicher Release. |
 | Fastlane-Zugang | Separate aktivierte Play-API und auf diese App begrenztes Servicekonto; zusätzliches Entwurfsrecht ausdrücklich genehmigt/gespeichert (sechs Apprechte, keine neuen Accountrechte). `verify_auth` und vollständige DE-/EN-Textvalidierung bestehen. Der geschützte Metadaten-API-Commit wurde am abgelehnten `changesNotSentForReview` abgebrochen; Fallback unverändert aus. Die tatsächliche Produktion-2-Einreichung erfolgte getrennt über die Console. JSON-Schlüssel ausschließlich im ignorierten privaten Release-Ordner. |
 | Data safety | Alle zwölf Datentypen der folgenden Play-Tabelle einschließlich Erhebung, Weitergabe, Pflicht/Optional und Zwecken gespeichert. Bei App interactions und Diagnostics ist App functionality ausschließlich Erhebungszweck der eigenen Funktionsdaten, kein Weitergabezweck der Google-SDK-Daten. Eigene Crash logs: collected, required, nicht shared. |
-| IARC | Abgeschlossen und gespeichert: Other app; Fitness/UGC als primäre Inhalte; Melden/Blockieren vorhanden, keine Chatmoderation, Zugang per Einladung. Kein externer Content, keine altersbeschränkten Waren, GPS-Freigabe, Käufe, Auszahlungen, Browser- oder Nachrichtenfunktion. Ergebnis: USK 12, ESRB Teen, PEGI Parental Guidance. Die ausgewählte Zielgruppe bleibt 16+. |
+| IARC | Abgeschlossen und gespeichert: Other app; Fitness/UGC als primäre Inhalte; Melden/Blockieren vorhanden, keine Chatmoderation, Zugang per Einladung. Kein externer Content, keine altersbeschränkten Waren, GPS-Freigabe, Käufe, Auszahlungen, Browser- oder Nachrichtenfunktion. Ergebnis: USK 12, ESRB Teen, PEGI Parental Guidance. Die ausgewählte Zielgruppe bleibt 16+. Am 5. Dezember 2026 mit 1.7.0 neu eingereicht: Text-/Bildkommunikation jetzt Ja, Ergebnis gleich, zusätzlich interaktives Element „Chats“. |
 | Store-Listing | Deutsch und Englisch vollständig gespeichert und mit Produktion 2 zur Prüfung gesendet; je vier echte Android-Screenshots, ein Icon und zwei lokalisierte Feature-Grafiken. Die Titel **Benny & Joni: Fitness-Duell** (de) und **Benny & Joni: Fitness Duel** (en) sind nach Neuladen/Sprachwechsel bestätigt. Review läuft. |
 | KI-Kennzeichnung der Assets | Für alle elf Assets in der Play-Oberfläche gespeichert: ein Icon, zwei Feature-Grafiken und acht echte App-Aufnahmen, die KI-erstellte Avatare/Maskottchen enthalten. Echte Screenshots sind dadurch nicht als erfundene App-Oberflächen dargestellt. |
 
@@ -98,7 +94,7 @@ sind inzwischen gespeichert und in der Oberfläche zurückgelesen.
 |---|---|
 | Inhaltsrechte | Ja: Die erforderlichen Rechte an enthaltenen/angezeigten Inhalten wurden bestätigt. |
 | Altersfreigabe | Fragebogen abgeschlossen, berechnet 13+; wegen der Nutzungsbedingungen manuell auf **16+** angehoben. Die UI zeigt 16+ in 173 Territorien; regionale Abweichungen außerhalb DACH ändern die gewählte Zielgruppe nicht. |
-| Funktionen im Altersfragebogen | Nutzerinhalte und Werbung: Ja. Nachrichten/Chat: Nein, keine Chat-/DM-Funktion. Elternkontrollen, technischer Altersnachweis und uneingeschränkter Browser: Nein. |
+| Funktionen im Altersfragebogen | Nutzerinhalte und Werbung: Ja. Nachrichten/Chat: Ja seit 1.7.0 (Chat pro Challenge, keine Direktnachrichten; bis 1.6.x Nein). Elternkontrollen, technischer Altersnachweis und uneingeschränkter Browser: Nein. |
 | Inhalt im Altersfragebogen | Erwachsenenthemen, vulgäre Sprache, Horror: Nie. Alkohol: Selten wegen der vom Nutzer bestätigten „Bier-Runde“. Medizinische/Behandlungsinformationen: Nie; Gesundheit/Wellness: Ja. Sexualität und Gewalt: jeweils Nie. Simuliertes Glücksspiel: Nie; Wettbewerbe: Häufig; Glücksspiel und Lootboxen: Nein. |
 | Regulated medical device | Nein, Dialog gespeichert. |
 | Preis | Basisland Deutschland, **0 €**, alle gleichwertigen Storefront-Preise ebenfalls kostenlos; Neuladen bestätigt. |
@@ -368,7 +364,7 @@ und ausnahmslos gelöscht“ angeben.
 | Play → Target audience | Zu den bestehenden Bedingungen ab 16 passen **16–17** und **18 and over**. Keine jüngeren Gruppen/„alle Altersgruppen“ auswählen. Das ist die Ableitung aus der bestehenden Zielgruppenvorgabe, keine neu vereinbarte Absenkung. |
 | Designed for children / Families | **No** nach vorhandenem Mindestalter und Auftritt. Keine Families-/Kinder-Zertifizierung behaupten. AdMob-Inhaltsfilter „General“ ist kein Altersnachweis. |
 | Altersprüfung in der App | **Keine eigenständige technische Altersprüfung** nachgewiesen. Nicht „Age assurance vorhanden“ behaupten, nur weil Bedingungen ab 16 gelten. |
-| Apple-Altersfragebogen / Play-IARC | **User-generated content: Yes**. Apple: Nachrichten/Chat **No**, da keine Chat-/DM-Funktion vorhanden ist; Werbung und Gesundheit/Wellness Yes. Berechnet 13+, gespeicherter Override **16+** wegen der Nutzungsbedingungen. Play-IARC-Ergebnisse stehen im gespeicherten Status oben; die Zielgruppe bleibt 16+. |
+| Apple-Altersfragebogen / Play-IARC | **User-generated content: Yes**. Apple: Nachrichten/Chat **Yes** seit 1.7.0 (Chat pro Challenge, keine Direktnachrichten); Werbung und Gesundheit/Wellness Yes. Berechnet 13+, gespeicherter Override **16+** wegen der Nutzungsbedingungen. Play-IARC-Ergebnisse stehen im gespeicherten Status oben; die Zielgruppe bleibt 16+. |
 | Health apps declaration | **Activity and Fitness** auswählen. Die App speichert manuell eingegebene Trainingsaktivität/Workouts. Nicht „no health features“, nur weil sie keine Sensoren liest. |
 | Medical / research features | Keine Diagnosen, Behandlung, klinischen Entscheidungen, Medikamentenverwaltung, Forschung oder Medizinprodukte-Funktion im aktuellen Umfang. Diese zusätzlichen Health-Bereiche nicht auswählen. |
 | Health Connect / HealthKit access | **No**. „Fitness info“ bleibt wegen manueller Trainingseinträge trotzdem Yes. |

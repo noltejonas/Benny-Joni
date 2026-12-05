@@ -1,5 +1,38 @@
 # Release mit Fastlane
 
+## Update 1.7.0 (iOS und Android): Chat, Gewicht, Challenge deaktivieren
+
+Stand 5. Dezember 2026: **iOS 1.7.0 (43) und Android 1.7.0 (Code 9) sind in
+Prüfung.** Beide gehen nach der Freigabe automatisch live.
+
+- Inhalt: Chat pro Challenge (PR #30–#32), Modul „Gewicht“ und „Challenge
+  für dich deaktivieren“; Release-Stand PR #33.
+- **Backend** (vorher live): `20261204120000_challenge_chat.sql` eingespielt
+  und registriert, `notify-set` mit Chat-Pushes deployt, Datenschutzerklärung
+  (Abschnitt 2.14) und Nutzungsbedingungen veröffentlicht.
+- **Apple 1.7.0 (43):** Build 43 per `submit-update-170.rb
+  --select-build-only` gewählt, Altersfreigabe `messagingAndChat` auf Ja
+  (`age-rating.rb --set-chat`, Ergebnis weiter 16+), App Privacy um
+  „Gesundheit“ und „E-Mails oder Textnachrichten“ ergänzt und veröffentlicht
+  (siehe [STORE_PRIVACY_ANSWERS.md](STORE_PRIVACY_ANSWERS.md)). Dann
+  `--submit`, Release-Typ `AFTER_APPROVAL`. Eingereicht am
+  `2026-12-05T08:27:56Z` (Submission `2d5ba0e6-342b-4cb2-9720-996f5167b7f2`),
+  Version `WAITING_FOR_REVIEW`, Readback `ready: true` (Neuerungen,
+  Screenshots, Review-Notizen, Login).
+  IPA-SHA-256 `4d16963c3419a569124cda1d5fbdf8e241e47c3b410c746afa529a4f28913dfd`.
+- **Google Play 1.7.0 (Code 9):** Datensicherheit (Gesundheitsdaten, Andere
+  In-App-Mitteilungen) und IARC-Fragebogen in der Console neu gespeichert,
+  dann `submit-production.rb` erst `validate`, dann `submit`. Produktion
+  „1.7.0 – Chat, Gewicht & Pause“, `RELEASE_LIFECYCLE_STATE_IN_REVIEW`;
+  1.6.1 (Code 8) bleibt bis zur Freigabe live. „Veröffentlichungen –
+  Übersicht“ zeigt Produktion, Einstufung und Datensicherheit in Prüfung;
+  verwaltete Veröffentlichung ist aus. AAB-SHA-256
+  `12ab394c09aca852bce4536ed79a32f04d23917ff013c852155324c6cb7df76a`.
+- Neuerungen: `metadata/*/release_notes.txt` und `play-metadata/*/changelogs/9.txt`.
+- Belege: `.local/release/update-20261205/apple/` (v170, `age-rating.rb`),
+  `.local/release/update-20261205/android/` (`validate`/`submit.private.log`,
+  `readback.rb`, `readback.txt`).
+
 ## Update 1.6.2 (iOS) und 1.6.1 (Android): Kacheln sortieren, AMRAP-Teilübungen
 
 Stand 26. November 2026: **iOS 1.6.2 (38) ist live, Android 1.6.1 (Code 8) in Prüfung.**
