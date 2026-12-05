@@ -1,2 +1,3 @@
-• Sort the tiles on Today: challenges and exercises in your order, by dragging or with the arrows.
-• The 20-min AMRAP now also counts towards pull-ups, push-ups and squats – every round as its own set.
+• Chat for each challenge: talk things through directly, for example which exercises go on next week's list. Only members of the challenge can read along.
+• Weight: if you like, log your weight in the morning and follow the trend, in challenges with the Weight module.
+• Turn off a challenge just for you: it moves to the end and no longer shows up on Today.
