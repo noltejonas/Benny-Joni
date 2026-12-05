@@ -1574,5 +1574,6 @@ PTi18n.add('fi', {
   "Schreib erst etwas.": "Kirjoita ensin jotain.",
   "Du bist nicht mehr in dieser Challenge.": "Et ole enää tässä haasteessa.",
   "Keine Verbindung. Die Nachricht wurde nicht gesendet.": "Ei yhteyttä. Viestiä ei lähetetty.",
-  "Nachricht konnte nicht gesendet werden.": "Viestin lähettäminen ei onnistunut."
+  "Nachricht konnte nicht gesendet werden.": "Viestin lähettäminen ei onnistunut.",
+  "Zu den neuesten Nachrichten": "Uusimpiin viesteihin"
 });

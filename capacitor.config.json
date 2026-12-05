@@ -1,5 +1,11 @@
 {
   "appId": "com.bennyjoni.terminator",
   "appName": "Benny & Joni",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "Keyboard": {
+      "resize": "native",
+      "resizeOnFullScreen": true
+    }
+  }
 }

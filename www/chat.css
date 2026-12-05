@@ -31,10 +31,10 @@
   z-index: 90;
   display: flex; flex-direction: column;
   background: var(--bg);
-  animation: chatIn .22s var(--ease);
-  will-change: transform;
+  animation: chatIn .18s var(--ease);
 }
-@keyframes chatIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; } }
+/* Nur Deckkraft animieren: transform setzt useVisualViewport (Browser-Fallback). */
+@keyframes chatIn { from { opacity: 0; } to { opacity: 1; } }
 /* Unter dem Vollbild (Tastatur, Eingabe-Leiste von iOS, Safari-Leiste) soll
    nicht die App durchscheinen: Fläche in Hintergrundfarbe nach unten verlängern. */
 .chat-screen::after {
@@ -42,6 +42,7 @@
   height: 100vh; background: var(--bg); pointer-events: none;
 }
 body.chat-open .toast { top: calc(var(--safe-top) + 76px); bottom: auto; }
+html.chat-open, body.chat-open { overflow: hidden; overscroll-behavior: none; }
 /* Solange der Chat offen ist, die App dahinter ausblenden: iOS verschiebt beim
    Tippen die Seite und zeigt sonst zwischen Eingabe und Tastatur die App darunter
    (Kopfzeile, Inhalt, Tab-Leiste). Toasts bleiben sichtbar. */
@@ -51,9 +52,10 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 .chat-head {
   display: flex; align-items: center; gap: 8px;
   padding: calc(var(--safe-top) + 10px) 12px 10px;
-  background: var(--glass);
-  -webkit-backdrop-filter: saturate(1.4) blur(16px); backdrop-filter: saturate(1.4) blur(16px);
+  /* Volle Fläche statt Unschärfe-Effekt: kostet auf dem iPhone sonst bei jedem Bild. */
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
 }
 .chat-icon-btn {
   width: 40px; height: 40px; border-radius: 999px; border: none; flex-shrink: 0;
@@ -96,10 +98,16 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 /* ─── Verlauf ────────────────────────────────────────────────────────────── */
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain; touch-action: pan-y;
+  overflow-anchor: none;
   padding: 12px 12px 16px;
-  display: flex; flex-direction: column; gap: 2px;
+  /* Von unten verankert (wie bei WhatsApp): scrollTop 0 = neueste Nachricht.
+     Wird die Liste kleiner (Tastatur, mehrzeilige Eingabe) oder kommen oben
+     ältere Nachrichten dazu, bleibt die Ansicht unten stehen, ohne JavaScript.
+     Das einzige Kind (.chat-content) hat die normale Reihenfolge. */
+  display: flex; flex-direction: column-reverse;
 }
+.chat-content { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
 .chat-privacy {
   display: flex; gap: 6px; align-items: flex-start; justify-content: center;
   margin: 4px auto 12px; max-width: 320px;
@@ -133,9 +141,9 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 }
 .chat-day span {
   padding: 4px 10px; border-radius: 999px;
-  background: var(--glass); color: var(--text-3);
+  background: var(--surface); color: var(--text-3);
   font-size: 12px; font-weight: 700;
-  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
 }
 
 .chat-row { display: flex; align-items: flex-end; gap: 6px; max-width: 100%; }
@@ -147,25 +155,34 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 .chat-name { font-size: 12px; font-weight: 700; color: var(--text-3); margin: 0 0 2px 12px; }
 
 .chat-bubble {
-  display: inline-flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; justify-content: flex-start;
-  max-width: 100%; padding: 8px 12px; border: none; text-align: left;
-  border-radius: 20px; font: inherit; cursor: pointer;
+  /* Wie bei WhatsApp: Die Blase ist so breit wie der Text, die Uhrzeit sitzt
+     unten rechts in der letzten Zeile (Platzhalter am Textende, siehe ::after). */
+  position: relative; display: inline-block; --time-w: 44px;
+  max-width: 100%; padding: 7px 12px 8px; border: none; text-align: left;
+  border-radius: 20px; font: inherit; cursor: default;
   background: var(--surface); color: var(--text);
-  box-shadow: 0 1px 1px rgba(28, 27, 46, 0.06);
+  /* Langes Drücken öffnet das Menü: keine Textauswahl, kein iOS-Kontextmenü. */
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition: transform .18s var(--ease), filter .18s var(--ease);
 }
+.chat-bubble.is-pressing { transform: scale(0.97); filter: brightness(0.94); }
+.chat-bubble:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .chat-row:not(.is-mine):not(.is-first) .chat-bubble { border-top-left-radius: 8px; }
 .chat-row:not(.is-mine):not(.is-last) .chat-bubble { border-bottom-left-radius: 8px; }
 .chat-row.is-mine .chat-bubble { background: var(--primary); color: #fff; }
 .chat-row.is-mine:not(.is-first) .chat-bubble { border-top-right-radius: 8px; }
 .chat-row.is-mine:not(.is-last) .chat-bubble { border-bottom-right-radius: 8px; }
 .chat-text {
-  font-size: 16px; line-height: 22px; white-space: pre-wrap; flex: 1 1 auto;
-  overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  font-size: 16px; line-height: 22px; white-space: pre-wrap;
+  overflow-wrap: anywhere; word-break: break-word;
 }
+.chat-text::after { content: ''; display: inline-block; width: var(--time-w); height: 1px; }
 .chat-time {
+  position: absolute; right: 12px; bottom: 6px;
   font-size: 11px; line-height: 16px; font-weight: 600; opacity: .55;
-  font-variant-numeric: tabular-nums; margin-left: auto;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.chat-bubble.is-pending { --time-w: 64px; }
 .chat-bubble.is-pending { opacity: .65; }
 .chat-bubble.is-failed { background: var(--penalty-tint); color: var(--penalty); }
 .chat-row.is-mine .chat-bubble.is-failed { background: var(--penalty-tint); color: var(--penalty); }
@@ -176,9 +193,23 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 }
 .chat-bubble.is-hidden { cursor: pointer; }
 .chat-bubble.is-deleted .chat-text, .chat-bubble.is-hidden .chat-text { font-size: 14px; }
+.chat-bubble.is-deleted .chat-text::after, .chat-bubble.is-hidden .chat-text::after { display: none; }
+.chat-bubble.is-hidden { font: inherit; }
 .chat-failed { font-size: 12px; font-weight: 600; color: var(--penalty); margin: 4px 4px 0; }
 .chat-failed button { border: none; background: none; padding: 0; font: inherit; color: var(--primary-ink); text-decoration: underline; cursor: pointer; }
 
+.chat-fab {
+  position: absolute; right: 14px; bottom: calc(76px + var(--safe-bot));
+  width: 42px; height: 42px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-float);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2;
+}
+.chat-screen.is-keyboard .chat-fab { bottom: 76px; }
+.chat-fab-count {
+  position: absolute; top: -6px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 999px; background: var(--primary); color: #fff;
+  font-size: 11px; font-weight: 800; line-height: 20px; text-align: center;
+}
 .chat-new-pill {
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: calc(76px + var(--safe-bot));
@@ -192,16 +223,17 @@ body.chat-open .pt-demo-badge { visibility: hidden; }
 .chat-compose {
   display: flex; align-items: flex-end; gap: 8px;
   padding: 8px 12px calc(8px + var(--safe-bot));
-  background: var(--glass);
-  -webkit-backdrop-filter: saturate(1.4) blur(16px); backdrop-filter: saturate(1.4) blur(16px);
+  background: var(--surface);
   border-top: 1px solid var(--line);
+  flex-shrink: 0;
 }
 .chat-screen.is-keyboard .chat-compose { padding-bottom: 8px; }
 .chat-input {
   flex: 1; min-width: 0; resize: none;
-  min-height: 40px; max-height: 132px;
+  min-height: 40px; max-height: 140px;
   padding: 9px 14px; border-radius: 20px;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  overflow-y: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
   /* 16 px: iOS zoomt sonst beim Antippen in das Feld */
   font-size: 16px; line-height: 20px;
   outline: none;

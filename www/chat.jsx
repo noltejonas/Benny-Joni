@@ -5,13 +5,16 @@
 //
 // Datenschutz (Entscheidung Oktober: kein Kontakt unter Fremden):
 // - Nur aktive Mitglieder der Challenge lesen mit, neue erst ab Beitritt.
-// - Antippen einer Nachricht: Kopieren, Löschen (eigene; als Ersteller alle),
-//   Melden (Mail an den Support) und Blockieren (Nachrichten eingeklappt,
-//   keine Mitteilungen zwischen euch).
+// - Nachricht lange drücken (wie bei WhatsApp): Kopieren, Löschen (eigene; als
+//   Ersteller alle), Melden (Mail an den Support) und Blockieren (Nachrichten
+//   eingeklappt, keine Mitteilungen zwischen euch).
 // - Keine Links, keine Bilder: nur Text.
 
 const CHAT_HEARTBEAT_MS = 30000;
-const CHAT_NEAR_BOTTOM = 140;
+const CHAT_NEAR_BOTTOM = 140;   // so nah am Ende gilt man als „unten“ (bleibt beim Neuen unten)
+const CHAT_FAB_DISTANCE = 400;  // ab hier erscheint der ↓-Knopf
+const CHAT_LONG_PRESS_MS = 420;
+const CHAT_INPUT_MAX = 140;     // Eingabe wächst bis etwa 6 Zeilen, dann scrollt sie
 
 function chatHaptic() {
   const H = window.PTCelebrationHaptics;
@@ -44,7 +47,8 @@ function useChatOverview(api, ids) {
         try { localStorage.removeItem(CHAT_OK_KEY); } catch (e) {}
       } else {
         setStatus('ok');
-        setOverview(ov);
+        // Nur bei Änderung setzen: Jede neue Übersicht rendert die ganze App neu.
+        setOverview(prev => (JSON.stringify(prev) === JSON.stringify(ov) ? prev : ov));
         try { localStorage.setItem(CHAT_OK_KEY, '1'); } catch (e) {}
       }
     } catch (e) { /* offline oder Serverfehler: letzten Stand behalten */ }
@@ -87,46 +91,234 @@ function ChatButton({ unread = 0, onClick }) {
   );
 }
 
-// Tastatur auf dem iPhone: Das Vollbild folgt dem sichtbaren Bereich
-// (visualViewport), damit die Eingabe über der Tastatur bleibt.
+// Natives Keyboard-Plugin (nur in der App). Mit resize "native" schrumpft die
+// WebView selbst über der Tastatur (capacitor.config.json); dann braucht es
+// keine Rechnerei und nichts ruckelt.
+function chatKeyboard() {
+  try {
+    const C = window.Capacitor;
+    return C?.isNativePlatform?.() ? C.Plugins?.Keyboard || null : null;
+  } catch (e) { return null; }
+}
+
+// Ohne native Größenänderung (Browser, ältere Builds) folgt das Vollbild dem
+// sichtbaren Bereich (visualViewport). Nur bei echten Änderungen und höchstens
+// einmal pro Frame schreiben, damit Scrollen nicht ins Stocken kommt.
 function useVisualViewport(ref) {
   React.useEffect(() => {
     const vv = window.visualViewport;
     const el = ref.current;
     if (!vv || !el) return;
+    let frame = 0, lastH = -1, lastTop = -1;
     const apply = () => {
-      el.style.height = `${vv.height}px`;
-      el.style.transform = `translateY(${vv.offsetTop}px)`;
-      el.classList.toggle('is-keyboard', window.innerHeight - vv.height > 120);
+      frame = 0;
+      const h = Math.round(vv.height);
+      const top = Math.round(vv.offsetTop);
+      if (h !== lastH) { el.style.height = `${h}px`; lastH = h; }
+      if (top !== lastTop) { el.style.transform = top ? `translate3d(0, ${top}px, 0)` : ''; lastTop = top; }
     };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(apply); };
     apply();
-    vv.addEventListener('resize', apply);
-    vv.addEventListener('scroll', apply);
-    return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); };
+    vv.addEventListener('resize', schedule);
+    vv.addEventListener('scroll', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      vv.removeEventListener('resize', schedule);
+      vv.removeEventListener('scroll', schedule);
+    };
   }, [ref]);
+}
+
+// Hintergrund festhalten, solange der Chat offen ist (chat.css: overflow und
+// overscroll an html/body). Bewusst ohne position: fixed am body: Das verschiebt
+// auf dem iPhone die Seite, und der erste Tipp ins Eingabefeld ginge verloren.
+function useScrollLock() {
+  React.useLayoutEffect(() => {
+    // iOS schiebt die Seite beim Tippen; danach wieder an dieselbe Stelle.
+    const y = window.scrollY || 0;
+    document.documentElement.classList.add('chat-open');
+    document.body.classList.add('chat-open');
+    return () => {
+      document.documentElement.classList.remove('chat-open');
+      document.body.classList.remove('chat-open');
+      window.scrollTo(0, y);
+    };
+  }, []);
 }
 
 function chatClock(iso) {
   return PTi18n.time(iso, { hour: '2-digit', minute: '2-digit' });
 }
 
+// Langes Drücken öffnet das Menü (Finger bewegt sich nicht, Liste scrollt nicht).
+// Rechtsklick tut dasselbe; Enter/Leertaste für die Tastatur.
+function useLongPress(onLong) {
+  const timer = React.useRef(0);
+  const start = React.useRef(null);
+  const cancel = (e) => {
+    clearTimeout(timer.current);
+    timer.current = 0;
+    e?.currentTarget?.classList?.remove('is-pressing');
+  };
+  return {
+    onPointerDown(e) {
+      if (e.button > 0) return;
+      const el = e.currentTarget;
+      start.current = { x: e.clientX, y: e.clientY };
+      el.classList.add('is-pressing');
+      timer.current = setTimeout(() => {
+        timer.current = 0;
+        el.classList.remove('is-pressing');
+        chatHaptic();
+        onLong();
+      }, CHAT_LONG_PRESS_MS);
+    },
+    onPointerMove(e) {
+      if (!timer.current || !start.current) return;
+      if (Math.abs(e.clientX - start.current.x) > 8 || Math.abs(e.clientY - start.current.y) > 8) cancel(e);
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onContextMenu(e) { e.preventDefault(); cancel(e); onLong(); },
+    onKeyDown(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onLong(); } },
+  };
+}
+
+// ─── Eine Nachricht ─────────────────────────────────────────────────────────
+// memo: Beim Tippen und bei neuen Nachrichten rendern nur geänderte Zeilen neu.
+const ChatMessage = React.memo(function ChatMessage({ r, revealed, onAction, onReveal, onRetry, onDiscard }) {
+  const m = r.m;
+  const press = useLongPress(() => onAction(m));
+  const name = PTPeople.firstNameOf(m.user_id);
+  const hidden = r.hidden && !revealed;
+  let bubble;
+  if (r.deleted) {
+    bubble = (
+      <div className="chat-bubble is-deleted">
+        <span className="chat-text">{tr('Nachricht gelöscht')}</span>
+      </div>
+    );
+  } else if (hidden) {
+    bubble = (
+      <button type="button" className="chat-bubble is-hidden" onClick={() => onReveal(m.id)}>
+        <span className="chat-text">{tr('Nachricht einer blockierten Person · anzeigen')}</span>
+      </button>
+    );
+  } else {
+    const interactive = !m.pending && !m.failed;
+    bubble = (
+      <div className={`chat-bubble${m.pending ? ' is-pending' : ''}${m.failed ? ' is-failed' : ''}`}
+        {...(interactive ? press : {})}
+        role={interactive ? 'button' : undefined} tabIndex={interactive ? 0 : undefined}
+        aria-label={tr('{name} um {time}: {text}', { name: r.mine ? tr('Du') : name, time: chatClock(m.created_at), text: m.body })}>
+        <span className="chat-text">{m.body}</span>
+        <span className="chat-time" aria-hidden="true">{m.pending ? tr('sendet …') : chatClock(m.created_at)}</span>
+      </div>
+    );
+  }
+  return (
+    <div className={`chat-row${r.mine ? ' is-mine' : ''}${r.first ? ' is-first' : ''}${r.last ? ' is-last' : ''}`}>
+      {!r.mine && <div className="chat-ava">{r.last && <Avatar userId={m.user_id} size={28} />}</div>}
+      <div className="chat-col">
+        {!r.mine && r.first && <div className="chat-name">{name}</div>}
+        {bubble}
+        {m.failed && (
+          <div className="chat-failed">
+            {tr('Nicht gesendet.')}{' '}
+            <button type="button" onClick={() => onRetry(m)}>{tr('Nochmal')}</button>
+            {' · '}
+            <button type="button" onClick={() => onDiscard(m)}>{tr('Verwerfen')}</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}, (a, b) => a.r.m === b.r.m && a.r.first === b.r.first && a.r.last === b.r.last && a.r.hidden === b.r.hidden
+  && a.r.mine === b.r.mine && a.revealed === b.revealed && a.onAction === b.onAction && a.onReveal === b.onReveal
+  && a.onRetry === b.onRetry && a.onDiscard === b.onDiscard);
+
+// ─── Eingabe ────────────────────────────────────────────────────────────────
+// Eigener Zustand: Tippen rendert nur dieses Feld neu, nicht den Verlauf.
+// Entwürfe je Challenge liegen in draftsRef. Das Feld wächst mit dem Text
+// (auch bei eingefügtem Text, Vorschlag oder Wechsel der Challenge).
+const ChatComposer = React.forwardRef(function ChatComposer({ cid, name, draftsRef, onSend, onFocusChange }, ref) {
+  const inputRef = React.useRef(null);
+  const [value, setValue] = React.useState(() => draftsRef.current[cid] || '');
+  React.useEffect(() => { setValue(draftsRef.current[cid] || ''); }, [cid]);
+  const update = (v) => { draftsRef.current[cid] = v; setValue(v); };
+  React.useImperativeHandle(ref, () => ({
+    setText(v) { update(v); inputRef.current?.focus(); },
+    focus() { inputRef.current?.focus(); },
+    blur() { inputRef.current?.blur(); },
+    isFocused() { return document.activeElement === inputRef.current; },
+  }));
+  React.useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const border = el.offsetHeight - el.clientHeight;
+    const want = el.scrollHeight + border;
+    el.style.height = `${Math.min(want, CHAT_INPUT_MAX)}px`;
+    el.style.overflowY = want > CHAT_INPUT_MAX ? 'auto' : 'hidden';
+  }, [value]);
+
+  const submit = () => {
+    if (PTChat.check(value) === 'long') { onSend(null, 'long'); return; }
+    if (PTChat.check(value) !== 'ok') return;
+    const text = value;
+    update('');
+    onSend(text);
+  };
+  const length = Array.from(value).length;
+  const canSend = PTChat.check(value) === 'ok';
+  return (
+    <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <textarea ref={inputRef} className="chat-input" rows={1} value={value}
+        maxLength={PTChat.MAX_LEN * 2 + 50 /* UTF-16: Emojis zählen hier doppelt */}
+        placeholder={tr('Nachricht an {name}', { name })}
+        aria-label={tr('Nachricht schreiben')}
+        enterKeyHint="enter"
+        onChange={(e) => update(e.target.value)}
+        onFocus={() => onFocusChange?.(true)}
+        onBlur={() => onFocusChange?.(false)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }} />
+      {length > PTChat.MAX_LEN - 100 && (
+        <span className={`chat-count mono${length > PTChat.MAX_LEN ? ' is-over' : ''}`}>{PTChat.MAX_LEN - length}</span>
+      )}
+      {/* Fokus bleibt im Feld, die Tastatur bleibt offen (wie bei WhatsApp). */}
+      <button type="submit" className="chat-send" disabled={!canSend} aria-label={tr('Senden')}
+        onMouseDown={(e) => e.preventDefault()}
+        onTouchEnd={(e) => { e.preventDefault(); if (canSend) submit(); }}>
+        <Icon name="send" size={20} strokeWidth={2.2} />
+      </button>
+    </form>
+  );
+});
+
 // ─── Vollbild ───────────────────────────────────────────────────────────────
 function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClose, onToast }) {
   const rootRef = React.useRef(null);
   const listRef = React.useRef(null);
-  const inputRef = React.useRef(null);
+  const contentRef = React.useRef(null);
+  const composerRef = React.useRef(null);
+  const draftsRef = React.useRef({});
   useVisualViewport(rootRef);
+  useScrollLock();
 
   const [activeId, setActiveId] = React.useState(initialId || comps[0]?.id);
   // Push-Tap auf eine andere Challenge, während der Chat offen ist: dorthin wechseln
   React.useEffect(() => { if (initialId) setActiveId(initialId); }, [initialId]);
   const active = comps.find(c => c.id === activeId) || comps[0];
+  const cidRef = React.useRef(active?.id);
+  cidRef.current = active?.id;
   const [byComp, setByComp] = React.useState({}); // cid → { list, more, loaded }
   const [members, setMembers] = React.useState({}); // cid → Mitglieder
-  const [drafts, setDrafts] = React.useState({});
   const [error, setError] = React.useState('');
   const [actionFor, setActionFor] = React.useState(null);
   const [newBelow, setNewBelow] = React.useState(0);
+  const [far, setFar] = React.useState(false); // weit oben → ↓-Knopf
+  const [revealed, setRevealed] = React.useState({});
   // Blockiert: Liste auf dem Gerät (Feed) plus die des Kontos (set_block, auch
   // von einem anderen Gerät oder aus der Rangliste).
   const [blocked, setBlockedIds] = React.useState(() => PTFeed?.blockedIds?.() || []);
@@ -137,13 +329,40 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     return () => { alive = false; };
   }, [api]);
   const isBlocked = React.useCallback((id) => blocked.includes(id) || accountBlocked.includes(id), [blocked, accountBlocked]);
-  const draft = drafts[active?.id] || '';
   const state = byComp[active?.id] || { list: [], more: false, loaded: false };
+  const moreRef = React.useRef(false);
+  moreRef.current = state.loaded && state.more;
   const ov = overview.find(o => o.competition_id === active?.id);
   const [muted, setMuted] = React.useState(!!ov?.muted);
   React.useEffect(() => { setMuted(!!ov?.muted); }, [active?.id, ov?.muted]);
   const myRole = (members[active?.id] || []).find(m => m.user_id === me)?.role;
   const activeMembers = (members[active?.id] || []).filter(m => !m.left_at);
+
+  // Tastatur: Eingabe-Leiste von iOS („^ v ✓“) im Chat ausblenden; Zustand als
+  // Klasse (unten kein Abstand für den Home-Balken, solange sie offen ist).
+  const setKeyboard = React.useCallback((open) => {
+    rootRef.current?.classList.toggle('is-keyboard', !!open);
+  }, []);
+  React.useEffect(() => {
+    const K = chatKeyboard();
+    if (!K) return;
+    const handles = [];
+    let alive = true;
+    try { K.setAccessoryBarVisible?.({ isVisible: false }); } catch (e) {}
+    (async () => {
+      try {
+        for (const [evt, open] of [['keyboardWillShow', true], ['keyboardWillHide', false]]) {
+          const h = await K.addListener(evt, () => setKeyboard(open));
+          if (alive) handles.push(h); else h?.remove?.();
+        }
+      } catch (e) {}
+    })();
+    return () => {
+      alive = false;
+      handles.forEach(h => h?.remove?.());
+      try { K.setAccessoryBarVisible?.({ isVisible: true }); } catch (e) {}
+    };
+  }, [setKeyboard]);
 
   // Android: Zurück-Taste schließt erst das Menü, dann den Chat (statt die App)
   const closeRef = React.useRef(null);
@@ -159,36 +378,44 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     return () => { alive = false; handle?.remove?.(); };
   }, []);
 
-  // Hintergrund nicht mitscrollen; Toasts oben statt hinter der Tastatur
-  React.useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.body.classList.add('chat-open');
-    return () => { document.body.style.overflow = prev; document.body.classList.remove('chat-open'); };
-  }, []);
-
-  // Stand jemand unten im Verlauf, bleibt er unten, wenn die Liste kleiner wird
-  // (Tastatur geht auf, Eingabe wird mehrzeilig).
-  const stickRef = React.useRef(true);
-  React.useEffect(() => {
+  // ── Scrollen ───────────────────────────────────────────────────────────
+  // Die Liste ist von unten verankert (chat.css: flex-direction column-reverse).
+  // scrollTop 0 heißt „ganz unten“, nach oben wird er negativ. Dadurch hält der
+  // Browser selbst die neueste Nachricht unten, wenn die Liste kleiner wird
+  // (Tastatur, mehrzeilige Eingabe) und wenn oben Ältere dazukommen.
+  const fromBottom = () => {
     const el = listRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => { if (stickRef.current) el.scrollTop = el.scrollHeight; });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [active?.id]);
-  const nearBottom = () => {
-    const el = listRef.current;
-    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < CHAT_NEAR_BOTTOM;
+    return el ? Math.max(0, -el.scrollTop) : 0;
   };
-  const toBottom = (smooth = false) => {
+  const stickRef = React.useRef(true); // unten? (für „n neue Nachrichten“)
+  const farRef = React.useRef(false);
+  const toBottom = React.useCallback((smooth = false) => {
+    const el = listRef.current;
+    stickRef.current = true;
+    setNewBelow(0);
+    if (!el) return;
+    if (smooth) el.scrollTo({ top: 0, behavior: 'smooth' });
+    else el.scrollTop = 0;
+  }, []);
+  const onScroll = () => {
     const el = listRef.current;
     if (!el) return;
-    stickRef.current = true;
-    requestAnimationFrame(() => {
-      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-    });
-    setNewBelow(0);
+    const dist = fromBottom();
+    stickRef.current = dist < CHAT_NEAR_BOTTOM;
+    const isFar = dist > CHAT_FAB_DISTANCE;
+    if (isFar !== farRef.current) { farRef.current = isFar; setFar(isFar); }
+    if (stickRef.current) setNewBelow(n => (n ? 0 : n));
+    // Oben angekommen: Ältere nachladen (Abstand zum oberen Ende)
+    if (el.scrollHeight - el.clientHeight - dist < 300 && moreRef.current) loadOlderRef.current();
+  };
+  // Nach unten ziehen schließt die Tastatur (wie bei WhatsApp)
+  const touchY = React.useRef(null);
+  const listTouch = {
+    onTouchStart(e) { touchY.current = e.touches[0]?.clientY ?? null; },
+    onTouchMove(e) {
+      if (touchY.current == null || !composerRef.current?.isFocused()) return;
+      if ((e.touches[0]?.clientY ?? 0) - touchY.current > 24) { composerRef.current.blur(); touchY.current = null; }
+    },
   };
 
   const markRead = React.useCallback((cid) => {
@@ -203,6 +430,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     const cid = active.id;
     setError('');
     setNewBelow(0);
+    toBottom();
     (async () => {
       try {
         const [ms, list] = await Promise.all([
@@ -213,7 +441,6 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
         PTPeople.set(ms.map(m => m.profile).filter(Boolean));
         setMembers(prev => ({ ...prev, [cid]: ms }));
         setByComp(prev => ({ ...prev, [cid]: { list: PTChat.merge(prev[cid]?.list, list), more: list.length >= PTChat.PAGE, loaded: true } }));
-        toBottom();
         markRead(cid);
       } catch (e) {
         if (!cancelled) {
@@ -225,26 +452,44 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     return () => { cancelled = true; };
   }, [active?.id, api]);
 
+  // Unten kommt etwas dazu, während man weiter oben liest: Ansicht festhalten
+  // (sonst rückte der Text um die Höhe der neuen Nachricht nach oben). Wer unten
+  // ist, bleibt durch column-reverse ohnehin unten; Ältere oben verschieben nichts.
+  const rows = React.useMemo(() => PTChat.rows(state.list, { me, isBlocked }), [state.list, me, isBlocked]);
+  const lastIdRef = React.useRef(null);
+  const heightRef = React.useRef(0);
+  React.useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const lastId = state.list[state.list.length - 1]?.id || null;
+    const grew = el.scrollHeight - heightRef.current;
+    if (lastIdRef.current && lastId !== lastIdRef.current && grew > 0 && !stickRef.current) {
+      el.scrollTop -= grew;
+    }
+    lastIdRef.current = lastId;
+    heightRef.current = el.scrollHeight;
+  }, [rows]);
+  React.useLayoutEffect(() => { lastIdRef.current = null; heightRef.current = 0; }, [active?.id]);
+
   // Live: neue und gelöschte Nachrichten (App.jsx leitet Realtime weiter)
   React.useEffect(() => {
     const onRow = (e) => {
       const row = e.detail;
       if (!row?.competition_id) return;
-      const here = row.competition_id === active?.id;
-      const stick = here && nearBottom();
+      const here = row.competition_id === cidRef.current;
+      if (here && row.user_id === me) stickRef.current = true;
       setByComp(prev => {
         const cur = prev[row.competition_id];
         if (!cur) return prev; // noch nicht geöffnet: lädt beim Öffnen
         return { ...prev, [row.competition_id]: { ...cur, list: PTChat.merge(cur.list, row) } };
       });
       if (!here) return;
-      if (row.user_id === me || stick) toBottom(true);
-      else if (!row.deleted_at) setNewBelow(n => n + 1);
+      if (!stickRef.current && !row.deleted_at && row.user_id !== me) setNewBelow(n => n + 1);
       if (row.user_id !== me) markRead(row.competition_id);
     };
     window.addEventListener('pt:chat-row', onRow);
     return () => window.removeEventListener('pt:chat-row', onRow);
-  }, [active?.id, me, markRead]);
+  }, [me, markRead]);
 
   // Solange der Chat offen ist: „gelesen“ auffrischen (dann kommt keine
   // Mitteilung, während man mitliest; siehe CHAT_ACTIVE_SECONDS in notify-set).
@@ -262,48 +507,53 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
   };
   closeRef.current = () => (actionFor ? setActionFor(null) : close());
 
+  // Ältere Nachrichten: automatisch, sobald man oben ankommt. Die sichtbare
+  // Stelle bleibt dank column-reverse von selbst stehen.
+  const loadingOlder = React.useRef(false);
   async function loadOlder() {
     const cid = active.id;
     const first = state.list.find(m => !m.pending);
-    if (!first) return;
-    const el = listRef.current;
-    const before = el ? el.scrollHeight - el.scrollTop : 0;
+    if (!first || loadingOlder.current) return;
+    loadingOlder.current = true;
     try {
       const older = await api.listChat(cid, { before: first.created_at, limit: PTChat.PAGE });
       setByComp(prev => ({ ...prev, [cid]: { ...prev[cid], list: PTChat.merge(prev[cid]?.list, older), more: older.length >= PTChat.PAGE } }));
-      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before; });
     } catch (e) { onToast?.(tr('Chat konnte nicht geladen werden.')); }
+    finally { loadingOlder.current = false; }
   }
+  const loadOlderRef = React.useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
 
-  const setDraft = (text) => setDrafts(prev => ({ ...prev, [active.id]: text }));
+  const putRow = React.useCallback((cid, row) => {
+    setByComp(prev => ({ ...prev, [cid]: { ...(prev[cid] || { more: false, loaded: true }), list: PTChat.merge(prev[cid]?.list, row) } }));
+  }, []);
 
-  async function send(text = draft, retryOf = null) {
-    const cid = active.id;
-    if (PTChat.check(text) !== 'ok') {
-      if (PTChat.check(text) === 'long') onToast?.(tr('Die Nachricht ist zu lang (höchstens 1000 Zeichen).'));
-      return;
-    }
+  const send = React.useCallback(async (text, problem, retryOf = null) => {
+    if (problem === 'long') { onToast?.(tr('Die Nachricht ist zu lang (höchstens 1000 Zeichen).')); return; }
+    const cid = cidRef.current;
     const body = PTChat.clean(text);
+    if (!cid || !body) return;
     const tempId = retryOf || `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const temp = { id: tempId, competition_id: cid, user_id: me, body, created_at: new Date().toISOString(), pending: true, failed: false };
-    setByComp(prev => ({ ...prev, [cid]: { ...(prev[cid] || { more: false, loaded: true }), list: PTChat.merge(prev[cid]?.list, temp) } }));
-    if (!retryOf) setDraft('');
-    toBottom(true);
+    toBottom();
+    putRow(cid, temp);
     chatHaptic();
     try {
       const row = await api.sendChat(cid, body);
-      setByComp(prev => ({ ...prev, [cid]: { ...prev[cid], list: PTChat.merge(prev[cid]?.list, { ...row, tempId, pending: false, failed: false }) } }));
+      putRow(cid, { ...row, tempId, pending: false, failed: false });
       markRead(cid);
     } catch (e) {
-      setByComp(prev => ({ ...prev, [cid]: { ...prev[cid], list: PTChat.merge(prev[cid]?.list, { ...temp, pending: false, failed: true }) } }));
+      putRow(cid, { ...temp, pending: false, failed: true });
       onToast?.(PTChat.errorText(e));
     }
-    inputRef.current?.focus();
-  }
+  }, [api, me, markRead, onToast, putRow, toBottom]);
 
-  function discard(m) {
+  const onRetry = React.useCallback((m) => send(m.body, null, m.id), [send]);
+  const onDiscard = React.useCallback((m) => {
     setByComp(prev => ({ ...prev, [m.competition_id]: { ...prev[m.competition_id], list: prev[m.competition_id].list.filter(x => x.id !== m.id) } }));
-  }
+  }, []);
+  const onAction = React.useCallback((m) => { composerRef.current?.blur(); setActionFor(m); }, []);
+  const onReveal = React.useCallback((id) => setRevealed(v => ({ ...v, [id]: true })), []);
 
   async function toggleMute() {
     const next = !muted;
@@ -323,7 +573,7 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     setActionFor(null);
     try {
       const row = await api.deleteChat(m.id);
-      setByComp(prev => ({ ...prev, [m.competition_id]: { ...prev[m.competition_id], list: PTChat.merge(prev[m.competition_id]?.list, row) } }));
+      putRow(m.competition_id, row);
       onToast?.(tr('Nachricht gelöscht'));
     } catch (e) { onToast?.(PTChat.errorText(e)); }
   }
@@ -353,17 +603,11 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
     onRefresh?.();
   }
 
-  const rows = React.useMemo(() => PTChat.rows(state.list, { me, isBlocked }), [state.list, me, isBlocked]);
-  const [revealed, setRevealed] = React.useState({});
   const othersCount = Math.max(0, activeMembers.length - 1);
   const memberLine = activeMembers.length
     ? activeMembers.slice(0, 4).map(m => (m.user_id === me ? tr('Du') : PTPeople.firstNameOf(m.user_id))).join(', ')
       + (activeMembers.length > 4 ? ` +${activeMembers.length - 4}` : '')
     : '';
-  // Nach dem Senden (Entwurf leer) schrumpft das Eingabefeld wieder auf eine Zeile.
-  React.useEffect(() => { if (!draft && inputRef.current) inputRef.current.style.height = ''; }, [draft]);
-  const canSend = PTChat.check(draft) === 'ok';
-  const length = Array.from(draft).length;
   const suggestion = tr('Welche Übungen nehmen wir nächste Woche?');
 
   if (!active) return null;
@@ -400,100 +644,56 @@ function ChatScreen({ api, me, comps, initialId, overview = [], onRefresh, onClo
         </div>
       )}
 
-      <div className="chat-list" ref={listRef} onScroll={() => {
-        stickRef.current = nearBottom();
-        if (newBelow && stickRef.current) setNewBelow(0);
-      }}>
-        <p className="chat-privacy">
-          <Icon name="shield" size={14} />
-          <span>{tr('Nur Mitglieder dieser Challenge lesen mit. Wer neu dazukommt, sieht Nachrichten ab dem Beitritt.')}</span>
-        </p>
-        {state.more && (
-          <button type="button" className="chat-older" onClick={loadOlder}>{tr('Ältere Nachrichten laden')}</button>
-        )}
-        {!state.loaded && <div className="chat-loading" aria-live="polite">{tr('Lädt …')}</div>}
-        {error && <div className="chat-error" role="alert">{error}</div>}
-        {state.loaded && !error && state.list.length === 0 && (
-          <div className="chat-empty">
-            <div className="chat-empty-emoji" aria-hidden="true">💬</div>
-            <div className="chat-empty-title">{tr('Noch keine Nachrichten')}</div>
-            <div className="chat-empty-text">
-              {othersCount > 0
-                ? tr('Sprecht euch ab, zum Beispiel welche Übungen nächste Woche auf die Liste kommen.')
-                : tr('Sobald jemand beitritt, könnt ihr euch hier absprechen.')}
-            </div>
-            {othersCount > 0 && (
-              <button type="button" className="chat-suggest" onClick={() => { setDraft(suggestion); inputRef.current?.focus(); }}>
-                {suggestion}
-              </button>
-            )}
-          </div>
-        )}
-        {rows.map(r => {
-          if (r.type === 'day') return <div key={r.key} className="chat-day"><span>{r.label}</span></div>;
-          const m = r.m;
-          const name = PTPeople.firstNameOf(m.user_id);
-          const showHidden = r.hidden && !revealed[m.id];
-          return (
-            <div key={r.key} className={`chat-row${r.mine ? ' is-mine' : ''}${r.first ? ' is-first' : ''}${r.last ? ' is-last' : ''}`}>
-              {!r.mine && (
-                <div className="chat-ava">{r.last && <Avatar userId={m.user_id} size={28} />}</div>
-              )}
-              <div className="chat-col">
-                {!r.mine && r.first && <div className="chat-name">{name}</div>}
-                {r.deleted ? (
-                  <div className="chat-bubble is-deleted">
-                    <span className="chat-text">{tr('Nachricht gelöscht')}</span>
-                  </div>
-                ) : showHidden ? (
-                  <button type="button" className="chat-bubble is-hidden" onClick={() => setRevealed(v => ({ ...v, [m.id]: true }))}>
-                    <span className="chat-text">{tr('Nachricht einer blockierten Person · anzeigen')}</span>
-                  </button>
-                ) : (
-                  <button type="button" className={`chat-bubble${m.pending ? ' is-pending' : ''}${m.failed ? ' is-failed' : ''}`}
-                    onClick={() => (m.failed ? null : m.pending ? null : setActionFor(m))}
-                    aria-label={tr('{name} um {time}: {text}', { name: r.mine ? tr('Du') : name, time: chatClock(m.created_at), text: m.body })}>
-                    <span className="chat-text">{m.body}</span>
-                    <span className="chat-time" aria-hidden="true">{m.pending ? tr('sendet …') : chatClock(m.created_at)}</span>
-                  </button>
-                )}
-                {m.failed && (
-                  <div className="chat-failed">
-                    {tr('Nicht gesendet.')}{' '}
-                    <button type="button" onClick={() => send(m.body, m.id)}>{tr('Nochmal')}</button>
-                    {' · '}
-                    <button type="button" onClick={() => discard(m)}>{tr('Verwerfen')}</button>
-                  </div>
-                )}
+      <div className="chat-list" ref={listRef} onScroll={onScroll} {...listTouch}>
+        <div className="chat-content" ref={contentRef}>
+          <p className="chat-privacy">
+            <Icon name="shield" size={14} />
+            <span>{tr('Nur Mitglieder dieser Challenge lesen mit. Wer neu dazukommt, sieht Nachrichten ab dem Beitritt.')}</span>
+          </p>
+          {state.more && (
+            <button type="button" className="chat-older" onClick={loadOlder}>{tr('Ältere Nachrichten laden')}</button>
+          )}
+          {!state.loaded && <div className="chat-loading" aria-live="polite">{tr('Lädt …')}</div>}
+          {error && <div className="chat-error" role="alert">{error}</div>}
+          {state.loaded && !error && state.list.length === 0 && (
+            <div className="chat-empty">
+              <div className="chat-empty-emoji" aria-hidden="true">💬</div>
+              <div className="chat-empty-title">{tr('Noch keine Nachrichten')}</div>
+              <div className="chat-empty-text">
+                {othersCount > 0
+                  ? tr('Sprecht euch ab, zum Beispiel welche Übungen nächste Woche auf die Liste kommen.')
+                  : tr('Sobald jemand beitritt, könnt ihr euch hier absprechen.')}
               </div>
+              {othersCount > 0 && (
+                <button type="button" className="chat-suggest" onClick={() => composerRef.current?.setText(suggestion)}>
+                  {suggestion}
+                </button>
+              )}
             </div>
-          );
-        })}
+          )}
+          {rows.map(r => (r.type === 'day'
+            ? <div key={r.key} className="chat-day"><span>{r.label}</span></div>
+            : <ChatMessage key={r.key} r={r} revealed={!!revealed[r.m.id]}
+                onAction={onAction} onReveal={onReveal} onRetry={onRetry} onDiscard={onDiscard} />))}
+        </div>
       </div>
 
-      {newBelow > 0 && (
+      {far && (
+        <button type="button" className="chat-fab" onClick={() => toBottom(true)}
+          aria-label={newBelow > 0 ? trn(newBelow, '{n} neue Nachricht', '{n} neue Nachrichten') : tr('Zu den neuesten Nachrichten')}>
+          <Icon name="down" size={22} strokeWidth={2.5} />
+          {newBelow > 0 && <span className="chat-fab-count">{newBelow > 99 ? '99+' : newBelow}</span>}
+        </button>
+      )}
+      {!far && newBelow > 0 && (
         <button type="button" className="chat-new-pill" onClick={() => toBottom(true)}>
           ↓ {trn(newBelow, '{n} neue Nachricht', '{n} neue Nachrichten')}
         </button>
       )}
 
-      <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea ref={inputRef} className="chat-input" rows={1} value={draft}
-          maxLength={PTChat.MAX_LEN * 2 + 50 /* UTF-16: Emojis zählen hier doppelt */}
-          placeholder={tr('Nachricht an {name}', { name: active.name })}
-          aria-label={tr('Nachricht schreiben')}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            const el = e.target; el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
-          }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
-        {length > PTChat.MAX_LEN - 100 && (
-          <span className={`chat-count mono${length > PTChat.MAX_LEN ? ' is-over' : ''}`}>{PTChat.MAX_LEN - length}</span>
-        )}
-        <button type="submit" className="chat-send" disabled={!canSend} aria-label={tr('Senden')}>
-          <Icon name="send" size={20} strokeWidth={2.2} />
-        </button>
-      </form>
+      <ChatComposer ref={composerRef} cid={active.id} name={active.name} draftsRef={draftsRef}
+        onSend={send}
+        onFocusChange={(f) => { if (!chatKeyboard()) setKeyboard(f && 'ontouchstart' in window); }} />
 
       <Sheet open={!!actionFor} onClose={() => setActionFor(null)}>
         {actionFor && (
